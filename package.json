@@ -1,0 +1,12 @@
+{
+  "name": "floorplan-studio-workspace",
+  "version": "2.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "pnpm --filter @floorplan/studio dev",
+    "start": "pnpm --filter @floorplan/studio start",
+    "check": "pnpm -r check",
+    "test": "pnpm --filter @floorplan/studio test"
+  }
+}

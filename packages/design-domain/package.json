@@ -1,0 +1,12 @@
+{
+  "name": "@floorplan/design-domain",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./challenges": "./src/challenges.mjs",
+    "./plan": "./src/plan/index.mjs",
+    "./plan/library": "./src/plan/library.mjs"
+  }
+}

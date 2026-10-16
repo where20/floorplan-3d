@@ -1,0 +1,17 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/studio:
+    dependencies:
+      '@floorplan/design-domain':
+        specifier: workspace:*
+        version: link:../../packages/design-domain
+
+  packages/design-domain: {}

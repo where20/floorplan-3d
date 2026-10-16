@@ -1,0 +1,19 @@
+{
+  "name": "@floorplan/studio",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Full-stack 2D/3D interior design studio",
+  "dependencies": {
+    "@floorplan/design-domain": "workspace:*"
+  },
+  "scripts": {
+    "dev": "node --watch src/server/server.mjs",
+    "start": "node src/server/server.mjs",
+    "test": "node --test",
+    "check": "node --check src/server/server.mjs && node --check src/server/plan-store.mjs && node --check src/server/project-store.mjs && node --check src/client/app-shell.js && node --check src/client/editor.mjs && node --check src/client/scene3d.js && node --check src/client/core/i18n.mjs && node --check src/client/core/store.mjs && node --check src/client/core/view.mjs && node --check src/client/core/geometry.mjs && node --check src/client/core/plugin.mjs && node --check src/client/core/plan-registry.mjs && node --check src/client/render/defs.mjs && node --check src/client/render/furniture-svg.mjs && node --check src/client/render/color.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

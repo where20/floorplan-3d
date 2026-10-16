@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-A pure front-end tool for interior design on a floor plan: place furniture, remove or modify walls, and take measurements on a 2D plan, then switch to a Three.js 3D scene with one click — view it from above or walk through it in first person. The whole app is a single `index.html`: no build step, just open it.
+A maintainable full-stack interior design studio: edit a 2D floor plan, switch to a Three.js 3D walkthrough, save multiple projects on the server, and play goal-based design challenges scored by budget, completeness, and structural restraint.
 
 ## Features
 
@@ -28,6 +28,12 @@ A pure front-end tool for interior design on a floor plan: place furniture, remo
 - Chinese / English UI toggle (button on the right of the top bar; defaults to Chinese and remembers your choice)
 - Export to PNG, export / import plans as JSON
 
+**Full-stack & Playability**
+- Server-side project library with create, auto-save, load, and delete flows
+- Three live challenges: Balanced Designer, Minimal Space, and Family Move-in
+- Real-time goals, scoring, and three-star completion feedback
+- Atomic local JSON persistence that can later be replaced by SQLite/PostgreSQL
+
 ## Quick Start
 
 ```bash
@@ -35,12 +41,14 @@ git clone <repository-url>
 cd <repository-directory>
 ```
 
-Then simply open `index.html` in your browser. Alternatively, start a local static server:
+Run the complete application with Node.js 20+:
 
 ```bash
-python3 -m http.server 8000
-# Visit http://localhost:8000
+pnpm start
+# Visit http://127.0.0.1:3000
 ```
+
+Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm test` for tests. Opening `apps/studio/index.html` directly still provides the core editor and offline challenge fallback, while the project library requires the server.
 
 > Three.js is loaded from the jsDelivr CDN, so an internet connection is required the first time you open the 3D scene.
 
@@ -61,16 +69,18 @@ python3 -m http.server 8000
 | `Esc` | Cancel current action |
 | Walkthrough: `WASD` / arrow keys, `Shift`, `E` | Move, walk faster, open / close doors |
 
-## Tech Stack
+## Stack & Architecture
 
-- Vanilla HTML / CSS / JavaScript — no framework, no build step
-- 2D floor plan rendered with SVG
-- 3D scene built with [Three.js](https://threejs.org/) r160 (OrbitControls, PointerLockControls, RoundedBoxGeometry, RoomEnvironment, CSS2DRenderer)
-- Data stored in `localStorage`
+- Browser: modular vanilla JavaScript, SVG 2D editor, and Three.js r160
+- Server: dependency-free Node.js HTTP API
+- Data: versioned JSON project store with serialized and atomic writes
+- Offline fallback: editor state continues to persist in `localStorage`
+
+The repository uses a pnpm workspace with `apps/*` and `packages/*`. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and extension rules.
 
 ## Customizing the Floor Plan
 
-The floor plan data lives in `index.html`:
+The floor plan data currently lives in `apps/studio/src/client/legacy-core.js`; reusable challenge rules and snapshot validation live in `packages/design-domain`:
 
 - `ROOMS`: room polygons, names, and default floor materials
 - `WALLS` / `WINS`: walls and window openings

@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-纯前端的户型装修设计工具：在 2D 平面图上摆放家具、拆改墙体、测量尺寸，一键切换到 Three.js 3D 场景，可以鸟瞰，也可以第一人称漫游。整个应用就是一个 `index.html`，无需构建，打开即用。
+可持续迭代的全栈户型装修设计工作台：在 2D 平面图上摆放家具、拆改墙体、测量尺寸，一键切换到 Three.js 3D 场景；服务端可保存多套方案，设计挑战系统会按预算、完整度和结构改造程度实时评分。
 
 ## 功能
 
@@ -28,6 +28,12 @@
 - 中文 / English 界面切换（顶栏右侧按钮，默认中文，选择会记住）
 - 导出 PNG 图片，导出 / 导入方案 JSON
 
+**全栈与玩法增强**
+- 服务端方案库：创建、自动保存、读取和删除多套装修方案
+- 三种设计挑战：平衡设计师、极简空间、全家入住
+- 实时目标评分与三星评价，修改布局后立即刷新
+- 本地 JSON 数据库采用原子写入，后续可无缝替换为 SQLite / PostgreSQL
+
 ## 快速开始
 
 ```bash
@@ -35,12 +41,14 @@ git clone <仓库地址>
 cd <仓库目录>
 ```
 
-然后直接用浏览器打开 `index.html`。也可以起一个本地静态服务器：
+使用 Node.js 20+ 启动完整应用：
 
 ```bash
-python3 -m http.server 8000
-# 访问 http://localhost:8000
+pnpm start
+# 访问 http://127.0.0.1:3000
 ```
+
+开发模式使用 `pnpm dev`，语法检查使用 `pnpm check`，测试使用 `pnpm test`。直接打开 `apps/studio/index.html` 仍可使用核心编辑器和离线挑战，但云端方案库需要服务端。
 
 > Three.js 通过 jsDelivr CDN 加载，首次打开 3D 场景需要联网。
 
@@ -61,16 +69,18 @@ python3 -m http.server 8000
 | `Esc` | 取消当前操作 |
 | 漫游：`WASD` / 方向键，`Shift`，`E` | 移动，快走，开关门 |
 
-## 技术栈
+## 技术栈与架构
 
-- 原生 HTML / CSS / JavaScript，无框架、无构建步骤
-- 2D 平面图用 SVG 绘制
-- 3D 场景用 [Three.js](https://threejs.org/) r160（OrbitControls、PointerLockControls、RoundedBoxGeometry、RoomEnvironment、CSS2DRenderer）
-- 数据保存在 `localStorage`
+- 浏览器端：模块化原生 JavaScript、SVG 2D 编辑器、Three.js r160 3D 场景
+- 服务端：Node.js 原生 HTTP API，无运行时依赖
+- 数据层：带 schema 版本、串行写队列和原子替换的 JSON 项目仓库
+- 离线兜底：编辑状态仍会保存在 `localStorage`
+
+仓库采用 `apps/*` + `packages/*` 的 pnpm workspace 布局。详细模块边界和扩展约定见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 自定义户型
 
-户型数据写在 `index.html` 里：
+户型编辑数据目前位于 `apps/studio/src/client/legacy-core.js`，可复用的挑战规则与方案校验位于 `packages/design-domain`；后续可通过 `FloorplanCore` 边界继续领域化拆分：
 
 - `ROOMS`：房间多边形、名称、默认地面材料
 - `WALLS` / `WINS`：墙体与窗洞
