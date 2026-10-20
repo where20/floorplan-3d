@@ -14,7 +14,9 @@ apps/studio/                    @floorplan/studio — the runnable app
   src/client/
     editor.mjs                  main orchestration layer (state, render, input)
     app-shell.js                cloud projects, auto-save, design challenges
-    scene3d.js                  Three.js r160 scene, sync bridge to the 2D editor
+    scene3d.js                  Three.js r160 scene orchestration (~1070 lines)
+    view3d/
+      kit.mjs                   3D modelling kit: materials + geometry + furniture parts
     styles.css                  all styling, incl. the responsive/mobile layer
     core/
       geometry.mjs              area / perimeter / bbox / point-in-poly  (pure)
@@ -51,6 +53,27 @@ touch editor internals.
 
 `scene3d.js` throws if `FloorplanCore.view` is missing, so `index.html` must load
 `editor.mjs` first.
+
+### 3D layering
+
+`view3d/kit.mjs` holds everything needed to *model* a piece of furniture — the material
+cache, floor textures, primitive builders (`box` / `rbox` / `cyl` / `lathe` / `rod` /
+`tube` / `blob` / `ring` / `shell`) and reusable parts (handles, cabinet fronts, vases,
+lamps, plates). It contains no state machine: each export is "give it dimensions and a
+colour, get a mesh back".
+
+`scene3d.js` keeps only the scene orchestration — renderer lifecycle, camera poses and
+transitions, building assembly, picking, walk mode, the frame loop. It injects three
+things into the kit after the renderer exists:
+
+| Injection | Why |
+| --- | --- |
+| `bindRenderer(renderer)` | floor textures read `capabilities.getMaxAnisotropy()` |
+| `setEnvMap(tex)` | PMREM environment map, attached to metallic / glossy materials |
+| `setEnvIntensity(k)` | night mode dims every reflective material at once |
+
+Keep it that way: anything that only *builds geometry* belongs in the kit; anything that
+reads or writes scene state belongs in `scene3d.js`.
 
 ## Extension rules
 

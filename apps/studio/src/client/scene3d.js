@@ -7,9 +7,15 @@
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
-import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {CSS2DRenderer, CSS2DObject} from 'three/addons/renderers/CSS2DRenderer.js';
+/* 建模工具箱（材质 / 几何小工具 / 家具构件）已独立成模块，本文件只做场景编排 */
+import {
+  bindRenderer, setEnvMap, setEnvIntensity, mat, rng, floorMat,
+  asMat, sh, mesh, rot, box, rbox, cyl, lathe, rod, tube, blob, ring, rrect, shell,
+  darker, lighter, legs, metal, chrome, hwMat, blackMetal, mirror, ceramic, fabric,
+  woodM, screenMat, glowMat, pull, knob, fronts, vasePts, vase, tableLamp, plate,
+} from './view3d/kit.mjs';
 
 /* 编辑器桥接：editor.mjs 现在是 ES module，不再往 window 挂隐式全局，
  * 所以 3D 侧显式从 FloorplanCore.view 取所需能力（状态 / 几何 / 选择 / 文案）。
@@ -72,6 +78,7 @@ function init(){
   renderer.setSize(SW(), SH());
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  bindRenderer(renderer);                       // 地面贴图要读 renderer 的各向异性上限
   host.prepend(renderer.domElement);
   labelRenderer = new CSS2DRenderer();
   labelRenderer.setSize(SW(), SH());
@@ -95,7 +102,7 @@ function init(){
   ground.rotation.x = -Math.PI/2; ground.position.y = -0.015; ground.receiveShadow = true;
   scene.add(hemi, sun, sun.target, ground);
 
-  const pm = new THREE.PMREMGenerator(renderer); envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose();
+  const pm = new THREE.PMREMGenerator(renderer); setEnvMap(pm.fromScene(new RoomEnvironment(), .04).texture); pm.dispose();
   glassMat = new THREE.MeshPhysicalMaterial({color:0xcfe6ef, roughness:.05, transparent:true, opacity:.28, depthWrite:false, side:THREE.DoubleSide});
   wallMat = mat('#f4f1eb', {roughness:.92}); capMat = mat('#34312d', {roughness:.9}); frameMat = mat('#5d6166', {roughness:.5, metalness:.4});
 
@@ -159,161 +166,6 @@ function init(){
   bindUI();
 }
 
-/* ======================= 材质 ======================= */
-const matCache = new Map();
-let envTex = null, envK = 1;
-function mat(color, o = {}){
-  const key = color + JSON.stringify(o);
-  if (!matCache.has(key)){
-    const m = new THREE.MeshStandardMaterial({color, roughness:.7, ...o});
-    // 金属 / 光滑表面挂环境反射，墙面等哑光材质不挂，避免整体变亮
-    if (envTex && (m.metalness > 0 || m.roughness < .4)){ m.envMap = envTex; m.userData.env = m.metalness > .5 ? 1 : .5; m.envMapIntensity = m.userData.env*envK; }
-    matCache.set(key, m);
-  }
-  return matCache.get(key);
-}
-function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const rgbK = (hex, k) => { const n = parseInt(hex.slice(1), 16); const f = v => Math.max(0, Math.min(255, Math.round(v*k))); return `rgb(${f(n>>16&255)},${f(n>>8&255)},${f(n&255)})`; };
-// 地面贴图按真实尺寸平铺（UV 单位 = 米）
-const TEX = {
-  wood:{sx:1.8, sy:.36, base:'#d6b58a', rough:.55}, walnut:{sx:1.8, sy:.36, base:'#9a6f4b', rough:.5},
-  tile800:{sx:.8, sy:.8, base:'#ebe6dd', grout:'#cfc6b7', rough:.3}, tile600:{sx:.6, sy:.6, base:'#dfe3e0', grout:'#bfc6c1', rough:.35},
-  antislip:{sx:.3, sy:.3, base:'#d3d8d4', grout:'#aab2ac', rough:.8}, marble:{sx:1.2, sy:1.2, base:'#f2efe9', grout:'#d9d2c4', rough:.18},
-  terrazzo:{sx:.5, sy:.5, base:'#e6dfd3', rough:.4}, carpet:{sx:.3, sy:.3, base:'#c6bfd2', rough:1},
-};
-const floorMats = {};
-function floorMat(kind){
-  if (floorMats[kind]) return floorMats[kind];
-  const s = TEX[kind] || TEX.tile800, R = rng(kind.length*977 + 13), cv = document.createElement('canvas');
-  const wood = kind === 'wood' || kind === 'walnut';
-  cv.width = wood ? 1024 : 512; cv.height = wood ? 205 : 512;
-  const g = cv.getContext('2d'), W = cv.width, Hh = cv.height;
-  g.fillStyle = s.base; g.fillRect(0, 0, W, Hh);
-  if (wood){
-    const rowH = Hh/2, joints = [[W*2/3], [W/3]];
-    for (let r = 0; r < 2; r++){
-      let x0 = 0;
-      [...joints[r], W].forEach(x1 => {
-        g.fillStyle = rgbK(s.base, .9 + R()*.2); g.fillRect(x0, r*rowH, x1-x0, rowH);
-        g.strokeStyle = rgbK(s.base, .8); g.globalAlpha = .35; g.lineWidth = 1.2;
-        for (let k = 0; k < 7; k++){ const y = r*rowH + 6 + R()*(rowH-12); g.beginPath(); g.moveTo(x0, y);
-          for (let x = x0; x <= x1; x += 40) g.lineTo(x, y + Math.sin(x*.02 + k)*2.5); g.stroke(); }
-        g.globalAlpha = 1; g.fillStyle = rgbK(s.base, .62); g.fillRect(x1-1.5, r*rowH, 3, rowH); x0 = x1;
-      });
-      g.fillStyle = rgbK(s.base, .62); g.fillRect(0, r*rowH, W, 2.5);
-    }
-  } else if (kind === 'marble'){
-    g.strokeStyle = 'rgba(160,150,135,.35)';
-    for (let k = 0; k < 6; k++){ g.lineWidth = 1 + R()*3; g.beginPath(); g.moveTo(R()*W, 0); g.bezierCurveTo(R()*W, R()*Hh, R()*W, R()*Hh, R()*W, Hh); g.stroke(); }
-  } else if (kind === 'terrazzo'){
-    const cs = ['#b9a58c','#8fa3a0','#c9b7a2','#a88f76','#7e8a86'];
-    for (let k = 0; k < 160; k++){ g.fillStyle = cs[k%5]; g.beginPath(); g.arc(R()*W, R()*Hh, 2 + R()*7, 0, 7); g.fill(); }
-  } else {
-    for (let k = 0; k < 1500; k++){ g.fillStyle = `rgba(0,0,0,${R()*.04})`; g.fillRect(R()*W, R()*Hh, 2, 2); }
-  }
-  if (s.grout){ g.fillStyle = s.grout; g.fillRect(0, 0, W, 3); g.fillRect(0, 0, 3, Hh); }
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1/s.sx, 1/s.sy);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return floorMats[kind] = new THREE.MeshStandardMaterial({map:t, roughness:s.rough});
-}
-
-/* ======================= 几何小工具（y = 底面高度） ======================= */
-const asMat = m => typeof m === 'string' ? mat(m) : m;
-const sh = o => { o.castShadow = o.receiveShadow = true; return o; };
-const mesh = (geo, m) => sh(new THREE.Mesh(geo, asMat(m)));
-const rot = (o, x = 0, y = 0, z = 0) => { o.rotation.set(x, y, z); return o; };
-function box(w, h, d, m, x = 0, y = 0, z = 0){
-  const o = mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y + h/2, z); return o;
-}
-function rbox(w, h, d, m, x = 0, y = 0, z = 0, r = .04){
-  const o = mesh(new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w/2-.001, h/2-.001, d/2-.001)), m); o.position.set(x, y + h/2, z); return o;
-}
-function cyl(rt, rb, h, m, x = 0, y = 0, z = 0, seg = 28){
-  const o = mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); o.position.set(x, y + h/2, z); return o;
-}
-// 旋转体：pts = [[半径, 高度], …] 自下而上，y = 底面
-function lathe(pts, m, x = 0, y = 0, z = 0, seg = 40){
-  const o = mesh(new THREE.LatheGeometry(pts.map(([r, h]) => new THREE.Vector2(Math.max(r, 1e-4), h)), seg), m); o.position.set(x, y, z); return o;
-}
-// 两点之间的圆杆，r0 在 a 端、r1 在 b 端（收分椅腿、斜撑）
-function rod(a, b, r0, m, r1 = r0, seg = 12){
-  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), o = mesh(new THREE.CylinderGeometry(r1, r0, A.distanceTo(B), seg), m);
-  o.position.copy(A).add(B).multiplyScalar(.5); o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.sub(A).normalize()); return o;
-}
-// 沿曲线的圆管（水龙头、扶手、灯臂）
-const tube = (pts, r, m, seg = 40) => mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)), false, 'centripetal'), seg, r, 10), m);
-// 椭球（靠垫、叶片、豆袋），y = 中心
-function blob(rx, ry, rz, m, x = 0, y = 0, z = 0, seg = 24){
-  const o = mesh(new THREE.SphereGeometry(1, seg, Math.round(seg*.7)), m); o.scale.set(rx, ry, rz); o.position.set(x, y, z); return o;
-}
-// 水平圆环，y = 中心
-function ring(R, r, m, x = 0, y = 0, z = 0){ const o = mesh(new THREE.TorusGeometry(R, r, 10, 48), m); o.rotation.x = Math.PI/2; o.position.set(x, y, z); return o; }
-function rrect(w, d, r){
-  const s = new THREE.Shape(), x = -w/2, y = -d/2; r = Math.min(r, w/2 - .001, d/2 - .001);
-  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + d - r); s.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
-  s.lineTo(x + r, y + d); s.quadraticCurveTo(x, y + d, x, y + d - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
-}
-// 中空圆角框（浴缸、水槽沿、椅背框）：外 w×d、壁厚 t、高 h
-function shell(w, d, h, t, r, m, x = 0, y = 0, z = 0){
-  const s = rrect(w, d, r); s.holes.push(rrect(w - 2*t, d - 2*t, Math.max(.004, r - t)));
-  const geo = new THREE.ExtrudeGeometry(s, {depth:h, bevelEnabled:false, curveSegments:10}); geo.rotateX(-Math.PI/2);
-  const o = mesh(geo, m); o.position.set(x, y, z); return o;
-}
-const darker = (hex, k = .8) => '#' + new THREE.Color(hex).multiplyScalar(k).getHexString();
-const lighter = (hex, k = .2) => '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), k).getHexString();
-// 四条收分腿：inset 为距边距离，r 为腿底半径（顶部略粗）
-const legs = (g, w, d, h, m, inset = .05, r = .02) => [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([a, b]) => g.add(rod([a*(w/2-inset), 0, b*(d/2-inset)], [a*(w/2-inset), h, b*(d/2-inset)], r*.7, m, r)));
-const metal = () => mat('#cfd2d4', {metalness:.9, roughness:.25});
-const chrome = () => mat('#eef0f2', {metalness:1, roughness:.08});
-const hwMat = () => mat('#b9b3a8', {metalness:.85, roughness:.3});
-const blackMetal = () => mat('#2b2b2d', {metalness:.6, roughness:.4});
-const mirror = () => mat('#dfeaee', {metalness:.55, roughness:.06});
-const ceramic = (o = {}) => mat('#fbfbf9', {roughness:.12, ...o});
-const fabric = c => mat(c, {roughness:.96});
-const woodM = c => mat(c, {roughness:.55});
-const screenMat = (glow = '#1a2636') => mat('#0b0e13', {roughness:.1, metalness:.3, emissive:glow, emissiveIntensity:.35});
-const glowMat = (c = '#fff4dc', e = '#ffdca0', k = .5) => mat(c, {emissive:e, emissiveIntensity:k, roughness:.9, side:THREE.DoubleSide});
-
-// 拉手：y 为拉手中心，z 为门板正面
-function pull(g, len, vert, x, y, z){
-  const m = hwMat(), o = new THREE.Group();
-  o.add(vert ? box(.01, len, .01, m, 0, -len/2, .028) : box(len, .01, .01, m, 0, -.005, .028));
-  [-1, 1].forEach(s => o.add(vert ? box(.008, .008, .028, m, 0, s*(len/2 - .015) - .004, .014) : box(.008, .008, .028, m, s*(len/2 - .015), -.004, .014)));
-  o.position.set(x, y, z); g.add(o);
-}
-function knob(g, x, y, z){ const k = cyl(.011, .014, .02, hwMat(), x, y - .01, z + .01, 16); k.rotation.x = Math.PI/2; g.add(k, blob(.014, .014, .008, hwMat(), x, y, z + .022, 12)); }
-// 柜门 / 抽屉面板：x0..x0+w、y0..y0+h 区域内 nx 列 × ny 行，正面朝 +z（z = 柜体正面）
-// hd：'bar' 金属拉手 | 'knob' 圆钮 | 'edge' 顶部隐形拉槽 | 'none'；hy：门拉手中心高度（null = 面板中部）
-function fronts(g, x0, y0, w, h, z, nx, ny, m, hd = 'bar', hy = null){
-  const gap = .005, pw = w/nx, ph = h/ny, fz = z + .018;
-  g.add(box(w, h, .002, '#2a2724', x0 + w/2, y0, z + .001));                     // 缝隙里透出的暗色
-  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++){
-    const cx = x0 + pw*(i + .5), yb = y0 + ph*j, drawer = ph < .4 && pw >= ph;
-    g.add(rbox(pw - gap, ph - gap, .018, m, cx, yb + gap/2, z + .009, .003));
-    if (hd === 'none') continue;
-    if (hd === 'edge'){ g.add(box(pw - .05, .01, .006, '#3c3a37', cx, yb + ph - gap - .018, fz)); continue; }
-    if (drawer){ hd === 'knob' ? knob(g, cx, yb + ph/2, fz) : pull(g, Math.min(.3, pw*.45), false, cx, yb + ph/2, fz); continue; }
-    const len = Math.min(.45, ph*.35), hx = nx === 1 ? cx + pw/2 - .045 : (i % 2 ? cx - pw/2 + .04 : cx + pw/2 - .04);
-    const y = Math.min(yb + ph - .05 - len/2, Math.max(yb + .05 + len/2, hy ?? yb + ph/2));
-    hd === 'knob' ? knob(g, hx, y, fz) : pull(g, len, true, hx, y, fz);
-  }
-}
-const vasePts = (r, h) => [[0, 0], [r*.65, 0], [r, h*.32], [r*.92, h*.62], [r*.42, h*.86], [r*.5, h]];
-function vase(g, x, y, z, r, h, c, R, flowers = true){
-  g.add(lathe(vasePts(r, h), mat(c, {roughness:.35, side:THREE.DoubleSide}), x, y, z, 32));
-  if (!flowers) return;
-  const cols = ['#f3e6d8', '#e8b4a0', '#f6d27a', '#ffffff'];
-  for (let k = 0; k < 5; k++){
-    const a = k*1.26 + R()*.4, s = .03 + R()*.05, top = [x + Math.cos(a)*s, y + h + .12 + R()*.14, z + Math.sin(a)*s];
-    g.add(rod([x, y + h*.6, z], top, .003, '#6f8f4a', .003, 6), blob(.022, .018, .022, cols[k % 4], ...top, 12));
-  }
-}
-function tableLamp(g, x, y, z, s = 1){
-  g.add(lathe([[0, 0], [.06*s, 0], [.075*s, .05*s], [.08*s, .12*s], [.055*s, .2*s], [.018*s, .25*s], [.012*s, .3*s]], ceramic({roughness:.3}), x, y, z, 32));
-  g.add(lathe([[.13*s, 0], [.1*s, .18*s]], glowMat('#f6ecd9', '#ffdca0', .35), x, y + .26*s, z, 40), blob(.03*s, .03*s, .03*s, glowMat('#fff', '#ffe2b0', 1), x, y + .31*s, z, 12));
-}
-const plate = (g, r, x, y, z) => g.add(lathe([[0, 0], [r*.6, 0], [r*.72, .008], [r, .02]], ceramic({side:THREE.DoubleSide}), x, y, z, 32));
 
 /* ======================= 家具模型（局部坐标：背面朝 -z） ======================= */
 function buildFurniture(f){
@@ -935,7 +787,7 @@ function applyLight(){
   ground.material.color.set(opt.night ? 0x2a2e38 : 0xf2eee7);
   lampG.children.forEach(o => { if (o.isPointLight) o.intensity = opt.night ? 6 : 0; else o.material.emissiveIntensity = opt.night ? 2 : .3; });
   renderer.toneMappingExposure = opt.night ? 1.25 : 1.05;
-  envK = opt.night ? .15 : 1; matCache.forEach(m => { if (m.envMap) m.envMapIntensity = m.userData.env*envK; });
+  setEnvIntensity(opt.night ? .15 : 1);
   const h = Math.floor(opt.hour), m = Math.round((opt.hour - h)*60);
   $('#sunT').textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
 }
