@@ -189,6 +189,23 @@ test('静态资源与 /pkg/ 模块暴露', async t => {
   assert.equal((await fetch(`${base}/src/client/editor.mjs`)).status, 200);
 });
 
+test('editor.mjs 保留 FloorplanCore 的旧平铺 API 兼容层', async t => {
+  const { base } = await withServer(t);
+  const src = await (await fetch(`${base}/src/client/editor.mjs`)).text();
+
+  /* 三段结构：新的 .api / .view / .plugins 必须都在 */
+  assert.match(src, /api:\s*CORE_API/, '应挂 .api');
+  assert.match(src, /view:\s*CORE_VIEW/, '应挂 .view');
+  assert.match(src, /plugins:\s*Object\.freeze/, '应挂 .plugins');
+
+  /* 兼容层：把 .api 的方法平铺回顶层 */
+  assert.match(src, /\.\.\.CORE_API/, '应保留平铺别名（...CORE_API）');
+  assert.match(src, /window\.FloorplanCore = Object\.freeze\(/, '顶层对象仍要冻结');
+
+  /* 兼容层的意义就是「旧调用方式还能跑」，这里锁住注释说明避免被误删 */
+  assert.match(src, /兼容层/, '应留注释说明这是兼容层');
+});
+
 test('目录穿越 / 敏感文件不外泄', async t => {
   const { base } = await withServer(t);
   // new URL() 会先归一化 ..，再由 root 校验兜底；敏感清单另加 DENY 名单纵深防御

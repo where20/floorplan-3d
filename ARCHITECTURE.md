@@ -48,8 +48,15 @@ touch editor internals.
   edit operations, language, toast). Consumed by `app-shell.js` and plugins.
 - `window.FloorplanCore.view` — render bridge for `scene3d.js` (live state proxy,
   geometry constants, `select` / `snap` / `commit`, `tr` / `nm`).
+- `window.FloorplanCore.plugins` — runtime registration of furniture types and materials.
 - `window.View3D` — 3D control surface (`enter` / `exit` / `sync` / `shot` /
-  `groundAt` / `flyToRoom` / `walking` / `reload`).
+  `groundAt` / `flyToRoom` / `walking` / `reload` / `available`).
+
+> **Legacy compatibility.** Before the refactor `FloorplanCore` was flat, so old
+> scripts call `FloorplanCore.getSnapshot()`. Every `.api` member is now also spread
+> onto the top level (`...CORE_API`), so both call styles keep working and resolve
+> to the *same* function references. New code should use `.api.*` explicitly — the
+> flat aliases are a transition bridge, not a second API.
 
 `scene3d.js` throws if `FloorplanCore.view` is missing, so `index.html` must load
 `editor.mjs` first.

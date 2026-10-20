@@ -1066,9 +1066,14 @@ $('#langSel').onclick = e => { const l = e.target.closest('[data-lang]')?.datase
  * 云项目 / 挑战 / 插件都通过它读写数据，编辑器保留校验与渲染的所有权，
  * 外部模块永不直接改内部 state。
  *   .api  —— 给业务模块（云项目 / 挑战 / 自定义插件）
- *   .view —— 给渲染模块（scene3d.js），额外提供几何与选择读写 */
-window.FloorplanCore = Object.freeze({
-  api: Object.freeze({
+ *   .view —— 给渲染模块（scene3d.js），额外提供几何与选择读写
+ *   .plugins —— 运行时注册家具类型 / 材料
+ *
+ * 兼容说明：重构前 FloorplanCore 是平铺的（旧代码写 FloorplanCore.getSnapshot()）。
+ * 现在拆成 {api, view, plugins} 三段，为避免第三方旧脚本直接崩掉，
+ * 这里额外把 .api 的每个方法平铺到顶层（旧写法继续可用），
+ * 新代码请显式走 .api.* —— 平铺别名只是过渡桥。 */
+const CORE_API = Object.freeze({
     /* 户型 / 库 */
     getPlans: () => listPlans(),
     getPlanId: () => plan.id,
@@ -1140,7 +1145,28 @@ window.FloorplanCore = Object.freeze({
     dismissWelcome: closeWelcome,
     isWelcomeOpen: () => !!(welcome && !welcome.hidden),
     toast,
-  }),
+});
+
+const CORE_VIEW = Object.freeze({
+  get state(){ return state; },
+  get selection(){ return ui.sel; },
+  get plan(){ return plan; },
+  get WALLS(){ return WALLS; },
+  get ROOMS(){ return ROOMS; },
+  get rooms(){ return state.rooms; },
+  get furniture(){ return state.furniture; },
+  get demolished(){ return state.demolished; },
+  get isCoarse(){ return COARSE; },
+  get view(){ return view; },
+  get tapSlop(){ return TAP; },
+  tr, nm, esc, area, getF, renderAll,
+  select, closeDrawers,
+  snap, commit,
+});
+
+window.FloorplanCore = Object.freeze({
+  api: CORE_API,
+  view: CORE_VIEW,
 
   /* 插件注册入口 —— 让外部 JS 代码能在运行时往家具库 / 材料表里加新类型，
    * 不必打包进 app-shell。注册后立即出现在抽屉里、可以 addFurniture 摆放。 */
@@ -1150,23 +1176,8 @@ window.FloorplanCore = Object.freeze({
     on: core_plugin.onPluginEvent,
   }),
 
-  /* 3D 桥接：只暴露 scene3d.js 真正需要的读写能力 */
-  view: Object.freeze({
-    get state(){ return state; },
-    get selection(){ return ui.sel; },
-    get plan(){ return plan; },
-    get WALLS(){ return WALLS; },
-    get ROOMS(){ return ROOMS; },
-    get rooms(){ return state.rooms; },
-    get furniture(){ return state.furniture; },
-    get demolished(){ return state.demolished; },
-    get isCoarse(){ return COARSE; },
-    get view(){ return view; },
-    get tapSlop(){ return TAP; },
-    tr, nm, esc, area, getF, renderAll,
-    select, closeDrawers,
-    snap, commit,
-  }),
+  /* ---- 兼容层：旧版平铺 API 的别名（过渡用，新代码请走 .api.* ） ---- */
+  ...CORE_API,
 });
 
 i18n.apply(document); syncFullscreen();
