@@ -18,7 +18,7 @@
  * ============================================================ */
 
 import { createI18n } from './core/i18n.mjs';
-import { area, perim, bbox, aabb, fmt, norm } from './core/geometry.mjs';
+import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from './core/geometry.mjs';
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans } from './core/plan-registry.mjs';
@@ -345,13 +345,14 @@ function bindOverview(){
 // 底部浮动工具条：触屏没有键盘，旋转 / 复制 / 删除都放在这里
 function renderFab(){
   const fab = $('#fab'), f = ui.sel?.kind === 'furn' && getF(ui.sel.id), r = ui.sel?.kind === 'room' && ROOMS.find(r => r.id === ui.sel.id);
-  if (!f && !r){ fab.classList.remove('show'); return; }
+  if (!f && !r){ fab.classList.remove('show'); syncFabFlag(); return; }
   fab.innerHTML = f
     ? `<span class="name">${esc(nm(f.name))}</span><button class="btn" data-a="rotL">↺</button><button class="btn" data-a="rotR">↻ ${tr('旋转','Rotate')}</button>
        <button class="btn" data-a="dup">${tr('复制','Duplicate')}</button><button class="btn danger" data-a="del">${tr('删除','Delete')}</button><span class="sep"></span>
        <button class="btn narrow-only" data-a="prop">${tr('属性','Properties')}</button><button class="btn" data-a="done">${tr('完成','Done')}</button>`
     : `<span class="name">${esc(nm(state.rooms[r.id].name))}</span><button class="btn narrow-only" data-a="prop">${tr('地面 / 属性','Floor / Properties')}</button><button class="btn" data-a="done">${tr('完成','Done')}</button>`;
   fab.classList.add('show');
+  syncFabFlag();
   fab.querySelectorAll('[data-a]').forEach(b => b.onclick = () => ({
     rotL:() => rotateSel(-90), rotR:() => rotateSel(90), dup:duplicateSel, del:deleteSel,
     prop:() => drawer('panel', true), done:() => { select(null); closeDrawers(); },
@@ -479,6 +480,8 @@ function bindFurnPanel(f){
 
 /* ======================= 操作 ======================= */
 function select(sel){ ui.sel = sel; renderSel(); renderPanel(); }
+/* 选中时给 body 打个标记：CSS 用它把操作坞上移，避免 toast / FAB / 操作坞三者重叠 */
+function syncFabFlag(){ document.body.classList.toggle('fab-open', $('#fab').classList.contains('show')); }
 function rotateSel(d){ if (ui.sel?.kind==='furn') mutate(() => { const f = getF(ui.sel.id); f.rot = norm(f.rot + d); }); }
 function deleteSel(){ if (ui.sel?.kind==='furn'){ const id = ui.sel.id; ui.sel = null; mutate(() => state.furniture = state.furniture.filter(f => f.id !== id)); } }
 function duplicateSel(){
@@ -751,17 +754,28 @@ document.addEventListener('keydown', e => {
 
 /* ======================= 家具库 ======================= */
 function buildLib(){
-  $('#lib').innerHTML = LIB.map((c,ci) => `<h4>${nm(c.cat)}</h4><div class="lib-grid">${c.items.map((it,ii) => {
+  $('#lib').innerHTML = `<div class="library-tools"><input id="furnitureSearch" type="search" placeholder="搜索家具…" aria-label="搜索家具"><select id="furnitureCategory" aria-label="家具分类"><option value="">全部分类</option>${LIB.map((c,ci)=>`<option value="${ci}">${esc(nm(c.cat))}</option>`).join('')}</select></div>` + LIB.map((c,ci) => `<section class="library-category" data-category="${ci}"><h4>${nm(c.cat)}</h4><div class="lib-grid">${c.items.map((it,ii) => {
     const [t,n,w,d,col] = it, pad = Math.max(w,d)*.08;
-    return `<div class="item" data-key="${ci}:${ii}" title="${tr('点击添加，或拖到平面图中的指定位置', 'Click to add, or drag onto the plan')}">
+    return `<div class="item" data-key="${ci}:${ii}" data-search="${esc(`${n} ${t} ${c.cat}`.toLowerCase())}" title="${tr('点击添加，或拖到平面图中的指定位置', 'Click to add, or drag onto the plan')}">
       <svg viewBox="${-w/2-pad} ${-d/2-pad} ${w+2*pad} ${d+2*pad}">${furnSVG(t,w,d,col)}</svg><b>${esc(nm(n))}</b><small>${w}×${d}</small></div>`;
-  }).join('')}</div>`).join('') + `<div class="hint">${tr(
+  }).join('')}</div></section>`).join('') + `<div class="hint">${tr(
     `家具按真实尺寸（mm）绘制。${COARSE ? '点一下放到画面中央，或按住向右拖到平面图 / 3D 地面上的指定位置（上下滑动为滚动列表）。' : '点击添加到画面中央，或直接拖到平面图 / 3D 地面上。'}添加后可在右侧修改宽深与颜色。`,
     `Furniture is drawn at real size (mm). ${COARSE ? 'Tap to place at the center, or hold and drag right onto the plan / 3D floor (swipe up/down to scroll).' : 'Click to add at the center, or drag onto the plan / 3D floor.'} Edit size and color in the right panel afterwards.`)}</div>`;
   document.querySelectorAll('.item').forEach(el => el.addEventListener('pointerdown', e => {
     if (e.button) return;
     libDrag = {el, id:e.pointerId, sx:e.clientX, sy:e.clientY, it:itemOf(el), ghost:null};
   }));
+  const filterLibrary = () => {
+    const query = ($('#furnitureSearch')?.value ?? '').trim().toLowerCase();
+    const category = $('#furnitureCategory')?.value ?? '';
+    document.querySelectorAll('.library-category').forEach(section => {
+      let visible = 0;
+      section.querySelectorAll('.item').forEach(item => { const show = (!query || item.dataset.search.includes(query)) && (!category || category === section.dataset.category); item.hidden = !show; if (show) visible++; });
+      section.hidden = visible === 0;
+    });
+  };
+  $('#furnitureSearch').addEventListener('input', filterLibrary);
+  $('#furnitureCategory').addEventListener('change', filterLibrary);
 }
 const itemOf = el => { const [ci, ii] = el.dataset.key.split(':').map(Number); return LIB[ci].items[ii]; };
 
@@ -852,14 +866,63 @@ async function setView(m){
   if (m === viewMode || switching) return;
   if (!window.View3D) return toast(tr('3D 引擎仍在加载或加载失败（需要联网加载 three.js）', '3D engine is still loading or failed to load (three.js needs a network connection)'));
   switching = true; document.body.classList.add('busy');
+  const from = viewMode;
   viewMode = m;
-  if (m === '3d'){ if (ui.tool !== 'select') setTool('select'); ui.mA = null; document.body.classList.add('m3d'); await window.View3D.enter(); }
-  else { document.body.classList.remove('m3d'); await window.View3D.exit(); applyView(); }
+  try {
+    if (m === '3d'){
+      if (ui.tool !== 'select') setTool('select'); ui.mA = null;
+      document.body.classList.add('m3d');
+      await window.View3D.enter();
+    } else {
+      document.body.classList.remove('m3d');
+      await window.View3D.exit(); applyView();
+    }
+  } catch (err) {
+    /* 3D 初始化失败（多半是 WebGL 不可用）不能让编辑器卡死：
+     * 恢复原来的视图模式、清掉 m3d / busy，否则整个界面会永久失去响应。 */
+    viewMode = from;
+    document.body.classList.remove('m3d', 'busy');
+    switching = false;
+    $('#tip').textContent = TIPS()[from];
+    console.warn('[floorplan] 3D unavailable:', err);
+    toast(tr('此设备无法启用 3D（WebGL 不可用），已返回平面图', '3D is unavailable on this device (WebGL disabled) — staying in 2D'));
+    return;
+  }
   $('#tip').textContent = TIPS()[m];
   switching = false; document.body.classList.remove('busy');
 }
-document.querySelectorAll('.menu-pop .btn').forEach(b => b.addEventListener('click', () => b.closest('details').open = false));
+document.querySelectorAll('.menu-pop .btn').forEach(b => b.addEventListener('click', () => { if (b.closest('details')) b.closest('details').open = false; }));
 document.querySelectorAll('#viewSeg .btn').forEach(b => b.onclick = () => setView(b.dataset.view));
+
+/* 「更多」浮层：窄屏是底部上拉（body.sheet-open 提供遮罩），宽屏是普通下拉。
+ * 关闭不需要额外的 backdrop 监听：上面那条「点菜单外收起 details.menu」的全局
+ * pointerdown 已经覆盖（遮罩 ::before 不在 #moreMenu 内 → 会被判为外部点击）。
+ * 这里只负责把 body 标记同步上，让 CSS 决定形态。 */
+const moreMenu = $('#moreMenu');
+const syncSheetState = () => document.body.classList.toggle('sheet-open', !!moreMenu?.open && narrow());
+moreMenu?.addEventListener('toggle', syncSheetState);
+document.addEventListener('keydown', e => {
+  if (e.key === 'escape' && moreMenu?.open && narrow()) moreMenu.open = false;
+}, true);
+
+/* 欢迎层：点卡片外的遮罩也能关闭。
+ * 实测 bug —— .welcome 是 inset:0 的整层遮罩（z-index 8），首次进入时吞掉画布上全部触摸，
+ * 点家具 pointer 事件 0 到达，用户以为应用卡死。现在遮罩本身可点关闭，卡片内点击不受影响。
+ * 欢迎层的 DOM 与显示逻辑全部由本文件持有，app-shell.js 走 api.dismissWelcome()。 */
+const welcome = $('#welcome');
+function closeWelcome(){
+  if (!welcome || welcome.hidden) return;
+  welcome.hidden = true;
+  try { localStorage.setItem('floorplan-welcome-seen', '1'); } catch { /* 隐私模式忽略 */ }
+}
+welcome?.addEventListener('pointerdown', e => { if (e.target === welcome) closeWelcome(); });
+$('#welcomeClose')?.addEventListener('click', closeWelcome);
+$('#welcomeEdit')?.addEventListener('click', closeWelcome);
+$('#welcomeExplore')?.addEventListener('click', () => {
+  closeWelcome();
+  document.querySelector('#viewSeg [data-view="3d"]')?.click();
+});
+if (welcome && !localStorage.getItem('floorplan-welcome-seen')) welcome.hidden = false;
 
 document.querySelectorAll('#tools .btn').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 document.querySelectorAll('#layers .btn').forEach(b => b.onclick = () => {
@@ -897,8 +960,10 @@ $('#fullscreen').onclick = toggleFullscreen;
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('#fullscreen').hidden = true;
 $('#tgLib').onclick = () => drawer('lib');
 $('#tgPanel').onclick = () => drawer('panel');
-// 触屏上点菜单以外的地方收起「文件」菜单
-document.addEventListener('pointerdown', e => { const m = $('details.menu'); if (m.open && !m.contains(e.target)) m.open = false; });
+// 点击菜单以外的地方收起低频操作菜单
+document.addEventListener('pointerdown', e => {
+  document.querySelectorAll('details.menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; });
+});
 matchMedia('(max-width:1100px)').addEventListener('change', () => drawer(null));
 drawer(null);                                  // 恢复上次的面板收起状态
 
@@ -987,8 +1052,7 @@ window.FloorplanCore = Object.freeze({
     },
     getMetrics: () => {
       const roomFurniture = Object.fromEntries(ROOMS.filter(r => r.counted !== false).map(r => {
-        const [x0,y0,x1,y1] = bbox(r.poly);
-        return [r.id, state.furniture.filter(f => f.cx > x0 && f.cx < x1 && f.cy > y0 && f.cy < y1).length];
+        return [r.id, state.furniture.filter(f => pointInPoly([f.cx, f.cy], r.poly)).length];
       }));
       /* 材料缺失不该让整个指标接口炸掉：回落房间默认材料，再兜底 0。
        * 否则一份手改坏的存档会让云保存 / 挑战评分整条链失效。 */
@@ -1001,10 +1065,30 @@ window.FloorplanCore = Object.freeze({
         const w = WALLS[+id.slice(1)];
         return sum + (w ? Math.max(w[2] - w[0], w[3] - w[1]) : 0);
       }, 0) / 1000;
+      let overlapCount = 0;
+      const overlaps = (a, b) => {
+        const axes = [a.rot ?? 0, (a.rot ?? 0) + 90, b.rot ?? 0, (b.rot ?? 0) + 90].map(deg => [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
+        const delta = [b.cx - a.cx, b.cy - a.cy];
+        return axes.every(([x,y]) => {
+          const distance = Math.abs(delta[0] * x + delta[1] * y);
+          const projection = item => Math.abs(Math.cos(((item.rot ?? 0) - Math.atan2(y,x) * 180 / Math.PI) * Math.PI / 180)) * item.w / 2
+            + Math.abs(Math.sin(((item.rot ?? 0) - Math.atan2(y,x) * 180 / Math.PI) * Math.PI / 180)) * item.d / 2;
+          return distance < projection(a) + projection(b) - 10;
+        });
+      };
+      for (let i = 0; i < state.furniture.length; i++) for (let j = i + 1; j < state.furniture.length; j++) {
+        const a = state.furniture[i], b = state.furniture[j];
+        if (a.type !== 'rug' && b.type !== 'rug' && overlaps(a, b)) overlapCount++;
+      }
+      const furnishedRooms = Object.values(roomFurniture).filter(Boolean).length;
       return {
         furnitureCount: state.furniture.length,
-        furnishedRooms: Object.values(roomFurniture).filter(Boolean).length,
+        furnishedRooms,
+        roomCount: Object.keys(roomFurniture).length,
+        roomCoverage: Object.keys(roomFurniture).length ? Math.round(furnishedRooms / Object.keys(roomFurniture).length * 100) : 0,
+        bedroomIds: ROOMS.filter(r => r.counted !== false && /bed|sleep|卧室/i.test(`${r.id} ${r.name}`)).map(r => r.id),
         roomFurniture,
+        overlapCount,
         flooringCost: Math.round(flooringCost),
         demolishedMeters: Math.round(demolishedMeters * 10) / 10,
         measureCount: state.measures.length,
@@ -1021,6 +1105,8 @@ window.FloorplanCore = Object.freeze({
     /* 环境 */
     getLanguage: () => i18n.get(),
     setLanguage: setLang,
+    dismissWelcome: closeWelcome,
+    isWelcomeOpen: () => !!(welcome && !welcome.hidden),
     toast,
   }),
 
@@ -1035,6 +1121,7 @@ window.FloorplanCore = Object.freeze({
     get furniture(){ return state.furniture; },
     get demolished(){ return state.demolished; },
     get isCoarse(){ return COARSE; },
+    get view(){ return view; },
     get tapSlop(){ return TAP; },
     tr, nm, esc, area, getF, renderAll,
     select, closeDrawers,

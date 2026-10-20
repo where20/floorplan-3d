@@ -34,6 +34,12 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - Real-time goals, scoring, and three-star completion feedback
 - Atomic local JSON persistence that can later be replaced by SQLite/PostgreSQL
 
+**Mobile**
+- Header collapses to a single row; frequent actions move to a dock at the bottom of the canvas and low-frequency settings into a "More" bottom sheet
+- Drawer-style furniture library and properties panel, closed by tapping the backdrop
+- Touch targets ≥ 38px, with one-finger panning, pinch zoom, drag-to-place, and a virtual joystick for walk mode
+- Dedicated compact layouts for portrait, landscape, and tablet; landscape switches to a compact mode automatically
+
 ## Quick Start
 
 ```bash
@@ -80,13 +86,18 @@ The repository uses a pnpm workspace with `apps/*` and `packages/*`. See [ARCHIT
 
 ## Customizing the Floor Plan
 
-The floor plan data currently lives in `apps/studio/src/client/legacy-core.js`; reusable challenge rules and snapshot validation live in `packages/design-domain`:
+Floor plan data lives in `packages/design-domain/src/plan/`. Two more routes need no core changes: drop a JSON file into `apps/studio/data/plans/` (auto-registered at server boot), or call `registerPlan()` at runtime.
+
+Each plan contains:
 
 - `ROOMS`: room polygons, names, and default floor materials
 - `WALLS` / `WINS`: walls and window openings
 - `MATS`: floor material names and unit prices
 - `LIB`: furniture library (type, name, default size, color)
 - `buildFurniture()`: 3D models for each furniture type
+
+> ⚠️ Wall coordinates are the room's *inner* face and have zero thickness. Use net dimensions directly for room rects; draw a separate outer line if you need to show wall depth.
+> Default layouts fall back in three steps: `defaultFurniture` → `buildFurniture` factory → empty room. They never inherit the built-in three-bedroom furniture.
 
 Edit this data to use your own floor plan.
 

@@ -7,13 +7,17 @@ const core = window.FloorplanCore?.api;
 
 if (!core) throw new Error('FloorplanCore.api is not available');
 
+/* 欢迎层的显示与关闭由 editor.mjs 持有（它在主模块里初始化）。
+ * 这里只在 API 可用时兜底关闭，避免两次初始化出现两个状态源。 */
+core.dismissWelcome?.();
+
 const fallbackChallenges = [{
-  id: 'balanced', name: '平衡设计师', description: '兼顾完整功能、预算与结构克制。',
+  id: 'balanced', name: '舒展的家', description: '留出舒展空间，让每一件家具都有位置。',
   goals: [
-    { metric: 'furnitureCount', op: 'gte', value: 35, label: '布置至少 35 件家具' },
-    { metric: 'furnishedRooms', op: 'gte', value: 8, label: '至少完成 8 个房间' },
+    { metric: 'furnitureCount', op: 'between', value: [12, 36], label: '家具保持在 12–36 件' },
+    { metric: 'roomCoverage', op: 'gte', value: 70, label: '至少布置七成房间' },
     { metric: 'flooringCost', op: 'lte', value: 30000, label: '地面预算不超过 ¥30,000' },
-    { metric: 'demolishedMeters', op: 'lte', value: 2, label: '拆墙控制在 2 米内' },
+    { metric: 'overlapCount', op: 'eq', value: 0, label: '检查家具是否互相重叠' },
   ],
 }];
 
@@ -30,7 +34,9 @@ projectTools.innerHTML = `
   <input id="projectName" value="我的装修方案" maxlength="80" aria-label="方案名称">
   <button class="btn primary" id="saveProject">保存方案</button>
   <button class="btn" id="openProjects">方案库</button>`;
-document.querySelector('header .spacer').before(projectTools);
+// 顶栏宽度紧张，方案工具条放进「更多」浮层（编辑器已建好该容器），找不到再退回 body
+const projectHost = document.querySelector('#moreMenu .sheet-sec:last-of-type') || document.body;
+projectHost.append(projectTools);
 
 const cloudList = document.createElement('div');
 cloudList.className = 'cloud-list';
@@ -42,6 +48,51 @@ document.body.append(cloudList);
 const challengeCard = document.createElement('section');
 challengeCard.className = 'challenge-card';
 document.querySelector('aside.right').prepend(challengeCard);
+const createCard = document.createElement('section');
+createCard.className = 'create-card';
+createCard.innerHTML = `<h3>试试不同感觉</h3><p>一键搭配地面与软装颜色，随时可以撤销。</p>
+  <div class="style-presets"><button class="style-preset" data-style="warm"><i style="--swatches:#d8b88a,#b88a62,#e7dccd"></i><b>原木暖居</b></button>
+  <button class="style-preset" data-style="modern"><i style="--swatches:#dfe3e1,#4f6663,#c9ced3"></i><b>清爽现代</b></button>
+  <button class="style-preset" data-style="cream"><i style="--swatches:#ebe6dc,#d9c3a3,#ead8c5"></i><b>柔和奶油</b></button></div>
+  <div class="snapshot-tools"><button class="btn" id="saveBefore">☆ 保存对比点</button><button class="btn" id="toggleCompare" disabled>前后切换</button></div>`;
+document.querySelector('aside.right').append(createCard);
+let comparisonSnapshot = null;
+let comparisonCurrent = null;
+let showingComparison = false;
+try { comparisonSnapshot = JSON.parse(localStorage.getItem('floorplan-before-snapshot') || 'null'); } catch { comparisonSnapshot = null; }
+const styleSets = {
+  warm: { floor: 'wood', soft: ['#b88a62','#d8b88a','#e7dccd','#c9a98a'] },
+  modern: { floor: 'tile600', soft: ['#4f6663','#dfe3e1','#c9ced3','#8c9b98'] },
+  cream: { floor: 'marble', soft: ['#ead8c5','#e7dccd','#d9c3a3','#cdbca8'] },
+};
+
+createCard.querySelectorAll('[data-style]').forEach(button => button.addEventListener('click', () => {
+  const before = core.getSnapshot(), style = styleSets[button.dataset.style];
+  const softTypes = new Set(['sofa','cornersofa','armchair','beanbag','bed','rug','baycushion','curtain']);
+  let colorIndex = 0;
+  before.furniture = before.furniture.map(item => softTypes.has(item.type)
+    ? { ...item, color: style.soft[colorIndex++ % style.soft.length] } : item);
+  for (const room of Object.values(before.rooms)) room.mat = style.floor;
+  core.applySnapshot(before);
+  core.toast(`已套用「${button.querySelector('b').textContent}」，可随时撤销`);
+}));
+document.querySelector('#saveBefore').addEventListener('click', () => {
+  comparisonSnapshot = core.getSnapshot(); comparisonCurrent = null; showingComparison = false;
+  try { localStorage.setItem('floorplan-before-snapshot', JSON.stringify(comparisonSnapshot)); } catch { core.toast('无法在此浏览器保存对比点'); }
+  document.querySelector('#toggleCompare').disabled = true;
+  document.querySelector('#toggleCompare').textContent = '继续创作后可对比';
+  core.toast('已保存当前方案，完成改造后可切换对比');
+});
+document.querySelector('#toggleCompare').addEventListener('click', () => {
+  if (!comparisonSnapshot) return;
+  if (!showingComparison) {
+    comparisonCurrent = core.getSnapshot(); core.applySnapshot(comparisonSnapshot); showingComparison = true;
+    document.querySelector('#toggleCompare').textContent = '查看改造后';
+  } else {
+    core.applySnapshot(comparisonCurrent); showingComparison = false;
+    document.querySelector('#toggleCompare').textContent = '查看改造前';
+  }
+});
 
 document.querySelector('#saveProject').addEventListener('click', () => saveProject(true));
 document.querySelector('#openProjects').addEventListener('click', async () => {
@@ -53,6 +104,18 @@ document.addEventListener('pointerdown', event => {
 });
 window.addEventListener('floorplan:change', () => {
   renderChallenge();
+  if (comparisonSnapshot && comparisonSnapshot.planId !== core.getSnapshot().planId) {
+    comparisonSnapshot = comparisonCurrent = null; showingComparison = false;
+    try { localStorage.removeItem('floorplan-before-snapshot'); } catch {}
+    document.querySelector('#toggleCompare').disabled = true;
+    document.querySelector('#toggleCompare').textContent = '☆ 保存对比点';
+  }
+  if (comparisonSnapshot && !showingComparison) {
+    const changed = JSON.stringify(core.getSnapshot()) !== JSON.stringify(comparisonSnapshot);
+    const compare = document.querySelector('#toggleCompare');
+    compare.disabled = !changed;
+    compare.textContent = changed ? '查看改造前' : '继续创作后可对比';
+  }
   if (activeProject && !applyingRemote) {
     setSyncState('saving');
     clearTimeout(saveTimer);
@@ -62,6 +125,12 @@ window.addEventListener('floorplan:change', () => {
 
 await loadChallenges();
 renderChallenge();
+if (comparisonSnapshot?.planId === core.getSnapshot().planId) {
+  const changed = JSON.stringify(core.getSnapshot()) !== JSON.stringify(comparisonSnapshot);
+  const compare = document.querySelector('#toggleCompare');
+  compare.disabled = !changed;
+  compare.textContent = changed ? '查看改造前' : '继续创作后可对比';
+}
 
 async function loadChallenges() {
   try {
@@ -79,23 +148,28 @@ function renderChallenge() {
   const results = challenge.goals.map(goal => ({ ...goal, done: evaluateGoal(goal, metrics) }));
   const score = Math.round(results.filter(goal => goal.done).length / results.length * 100);
   const stars = score === 100 ? '★★★' : score >= 75 ? '★★☆' : score >= 50 ? '★☆☆' : '☆☆☆';
+  const nextStep = metrics.overlapCount
+    ? `发现 ${metrics.overlapCount} 处家具轮廓相交，试着微调位置。`
+    : metrics.roomCoverage < 100 ? '点选一个还没布置的房间，添一件喜欢的家具。'
+      : score === 100 ? '目标已完成，试试另一种风格并保存前后对比。' : '试着减少多余家具，给日常活动留出空间。';
   challengeCard.innerHTML = `
     <header><h3><span>设计挑战 · ${escapeHtml(challenge.name)}</span><span>${stars}</span></h3><p>${escapeHtml(challenge.description)}</p></header>
     <div class="challenge-score"><div class="score-ring" style="--score:${score * 3.6}deg"><span>${score}</span></div><div><b>${score === 100 ? '挑战完成！' : '继续优化方案'}</b><p>完成 ${results.filter(goal => goal.done).length}/${results.length} 个目标</p></div></div>
     <ul class="challenge-list">${results.map(goal => `<li class="${goal.done ? 'done' : ''}"><i>${goal.done ? '✓' : '○'}</i><span>${escapeHtml(goal.label)}</span></li>`).join('')}</ul>
-    <div class="challenge-actions"><select id="challengeSelect">${challenges.map(item => `<option value="${item.id}" ${item.id === challenge.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select><button class="btn" id="refreshChallenge">刷新评分</button></div>`;
+    <p class="next-step">${escapeHtml(nextStep)}</p>
+    <div class="challenge-actions"><select id="challengeSelect">${challenges.map(item => `<option value="${item.id}" ${item.id === challenge.id ? 'selected' : ''}>${escapeHtml(item.name)}</option>`).join('')}</select></div>`;
   document.querySelector('#challengeSelect').addEventListener('change', event => {
     activeChallengeId = event.target.value;
     localStorage.setItem('floorplan-challenge', activeChallengeId);
     renderChallenge();
   });
-  document.querySelector('#refreshChallenge').addEventListener('click', renderChallenge);
 }
 
 function enrichMetrics(metrics) {
+  const bedroomIds = metrics.bedroomIds ?? Object.keys(metrics.roomFurniture).filter(id => /bed|sleep|master|kid|child|卧/i.test(id));
   return {
     ...metrics,
-    bedroomsReady: ['master', 'kid', 'child'].every(id => (metrics.roomFurniture[id] ?? 0) >= 3),
+    bedroomsReady: bedroomIds.length > 0 && bedroomIds.every(id => (metrics.roomFurniture[id] ?? 0) >= 2),
   };
 }
 

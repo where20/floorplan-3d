@@ -234,6 +234,124 @@ main.drawer-panel #fab,#stage.drawer-open #fab{opacity:0;visibility:hidden}
   main{z-index:1}
 }
 
+/* ============================================================
+   移动端重构：顶栏收敛为 1 行 + 画布底部操作坞
+   实测基线（Chrome CDP，真实机型视口）：
+     iPhone SE  竖 375×667  header 229px = 34.3% 屏高
+     iPhone 14  竖 390×844  header 229px = 27.1%
+     iPhone 14  横 844×390  header 158px = 40.5%
+   目标：header ≤ 96px，画布拿到多出来的 130~170px。
+   ============================================================ */
+
+/* 底部操作坞（宽屏隐藏：那里顶栏空间充裕，且有键盘快捷键） */
+#dock{display:none}
+#view3dTools{display:none}
+
+/* 顶栏「更多」按钮：三个圆点，窄屏只留圆点省出 20px */
+#moreMenu>summary{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;list-style:none}
+#moreMenu>summary::-webkit-details-marker{display:none}
+#moreMenu>summary:hover{background:#f2ece2}
+.more-dots{font-size:15px;line-height:1;font-weight:700;letter-spacing:1px}
+/* 弹层内容分区 */
+.menu-sheet{gap:2px;padding:6px;max-height:min(72vh,560px);overflow:auto}
+.sheet-sec{padding:7px 6px;border-top:1px solid var(--line)}
+.sheet-sec:first-child{border-top:0}
+.sheet-sec>small{display:block;margin:0 0 5px 2px;font-size:11px;letter-spacing:.6px}
+.sheet-row{gap:4px;flex-wrap:wrap}
+.sheet-row>.btn{flex:1;min-width:88px;text-align:center;justify-content:center}
+.sheet-row .grp{flex:1;min-width:0}
+
+@media (max-width:1100px){
+  /* 顶栏固定一行：所有元素不再换行 */
+  header{flex-wrap:nowrap;gap:6px;padding:6px 8px;min-height:52px}
+  header>*{flex:none}
+  header .spacer{flex:1 1 auto;min-width:0}
+  .brand{display:none}
+
+  /* 2D/3D 段控件压缩：短标签 + 弹性宽度，390px 下整行只有 ~76px */
+  .seg{padding:2px}
+  .seg .btn{width:auto;flex:1 1 0;min-width:0;padding:7px 10px;white-space:nowrap}
+  .seg .pill{width:calc(50% - 2px);left:2px;top:2px;bottom:2px}
+  body.m3d .seg .pill{transform:translateX(calc(100% + 0px))}
+  /* 窄屏用短标签：data-en 仍保留给读屏与桌面 */
+  .seg .btn[data-view]{font-size:0}
+  .seg .btn[data-view]::after{content:attr(data-short);font-size:13px}
+  .seg .btn[data-view="2d"]::after{content:"2D"}
+  .seg .btn[data-view="3d"]::after{content:"3D"}
+  .more-label{display:none}
+  #moreMenu>summary{padding:7px 12px}
+  #paneBtns .btn{padding:7px 9px;font-size:12px}
+
+  /* ---- 底部操作坞 ---- */
+  #dock{position:absolute;left:50%;bottom:calc(10px + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);
+    display:flex;align-items:center;gap:6px;z-index:4;max-width:calc(100% - 16px);pointer-events:none}
+  #dock>*{pointer-events:auto}
+  .dock-tools{box-shadow:0 6px 22px rgba(40,30,20,.16)}
+  .dock-tools .btn{min-height:40px;padding:8px 12px}
+  .dock-history .btn{min-width:42px;min-height:40px;font-size:16px;padding:8px 10px}
+  /* 有选中项时（FAB 显示）把操作坞上移，两者不重叠 */
+  #stage.drawer-open #dock{opacity:0;pointer-events:none}
+  body.fab-open #dock{bottom:calc(74px + env(safe-area-inset-bottom, 0px))}
+
+  /* 3D 视角 / 漫游切换：挪到画布右上角，避开摇杆与退出按钮 */
+  #view3dTools{position:absolute;right:8px;top:8px;z-index:4;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+  #view3dTools .grp{flex-direction:column;padding:2px}
+  #view3dTools .btn{min-height:34px;padding:6px 9px;font-size:12px}
+  body:not(.m3d) #view3dTools{display:none}
+}
+
+/* ---- 「更多」在窄屏是底部上拉浮层，桌面是右上角下拉 ---- */
+@media (max-width:1100px){
+  .menu-sheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:100%;max-width:100%;
+    border-radius:16px 16px 0 0;border:1px solid var(--line);border-bottom:0;
+    background:var(--panel);box-shadow:0 -12px 40px rgba(40,30,20,.22);
+    max-height:min(78vh,600px);padding:10px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+    animation:sheet-up .22s cubic-bezier(.2,.8,.2,1) both;z-index:60}
+  .menu-sheet .sheet-sec{padding:9px 4px}
+  .menu-sheet .btn{min-height:42px;padding:10px 12px}
+  .menu-sheet .grp{flex-wrap:wrap}
+}
+@keyframes sheet-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+/* 浮层打开时给背景一层可点关闭的遮罩 */
+body.sheet-open::before{content:"";position:fixed;inset:0;background:rgba(40,30,20,.3);z-index:59;animation:fadeIn .18s ease both}
+
+/* ---- 超窄屏 < 400px：进一步压缩 ---- */
+@media (max-width:400px){
+  header{gap:4px;padding:6px}
+  #paneBtns .btn{padding:6px 7px;font-size:11px}
+  .dock-tools .btn{padding:8px 9px;font-size:13px}
+  .dock-history .btn{min-width:38px;padding:8px 7px}
+}
+
+/* 简洁的创作工作台与风格试搭 */
+:root{--bg:#f5f1e9;--paper:#f8f5ef;--panel:#fffefa;--line:#e9e2d7;--ink:#292721;--muted:#81796d;--accent:#b66b43;--teal:#476b66}
+header{gap:5px 7px;padding:7px 12px}
+.brand b{font-size:14px}
+.grp{border-color:transparent;background:#f6f2eb}
+.btn{transition:background .16s ease,transform .16s ease}
+.btn:active,.style-preset:active{transform:scale(.97)}
+.challenge-card{background:#fffefa;border-radius:12px;box-shadow:0 2px 12px rgba(58,47,34,.035)}
+.challenge-card .next-step{margin:0 12px 10px;padding:8px 9px;border-radius:8px;background:#f7f2ea;color:#716354;font-size:11px}
+.create-card{margin:0 10px 12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fffefa}
+.create-card h3{margin:0 0 3px;font-size:13px}.create-card>p{margin:0 0 10px;color:var(--muted);font-size:11px}
+.style-presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.style-preset{display:flex;min-width:0;flex-direction:column;gap:5px;padding:7px 5px;border:1px solid var(--line);border-radius:9px;background:#fff;cursor:pointer;text-align:left;transition:transform .16s,border-color .16s}
+.style-preset:hover{border-color:#c89879;transform:translateY(-1px)}
+.style-preset i{display:block;width:100%;height:26px;overflow:hidden;border-radius:5px;background:linear-gradient(90deg,var(--swatches))}
+.style-preset b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500}
+.snapshot-tools{display:flex;gap:6px;margin-top:8px}.snapshot-tools .btn{flex:1;border:1px solid var(--line);background:#fff;font-size:11px}.snapshot-tools .btn:disabled{opacity:.5;cursor:not-allowed}
+.library-tools{position:sticky;top:0;z-index:3;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.library-tools input,.library-tools select{min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.library-tools input:focus,.library-tools select:focus{outline:2px solid #dbc0ae;outline-offset:1px}
+.library-category[hidden],.item[hidden]{display:none!important}
+.welcome[hidden]{display:none}.welcome{position:absolute;inset:0;z-index:8;display:grid;place-items:center;padding:20px;background:linear-gradient(135deg,rgba(49,44,37,.36),rgba(49,44,37,.14));backdrop-filter:blur(5px);animation:fadeIn .35s ease both}
+.welcome-card{position:relative;width:min(440px,100%);padding:30px;border:1px solid rgba(255,255,255,.7);border-radius:22px;background:rgba(255,254,250,.97);box-shadow:0 24px 80px rgba(35,29,21,.22);animation:welcome-in .45s cubic-bezier(.2,.8,.2,1) both}
+.welcome-kicker{font-size:10px;letter-spacing:2px;color:var(--accent);font-weight:700}.welcome-close{position:absolute;right:15px;top:12px;border:0;background:transparent;font-size:24px;color:var(--muted);cursor:pointer}
+.welcome-card h2{margin:12px 0 8px;font-size:30px;line-height:1.3;letter-spacing:-.5px}.welcome-card p{max-width:340px;color:var(--muted);margin:0 0 20px;font-size:13px}
+.welcome-actions{display:flex;flex-wrap:wrap;gap:8px}.welcome-actions .btn{padding:9px 14px}.welcome-actions .btn:not(.primary){border:1px solid var(--line);background:#fff}
+@keyframes welcome-in{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
+@media(max-width:760px){.create-card{margin:0 7px 9px}.welcome-card{padding:24px;border-radius:18px}.welcome-card h2{font-size:26px}}
+
 /* 中等窄屏 700-1100px：保留品牌文字但隐藏副标题 */
 @media (max-width:900px) and (min-width:701px){
   .brand span{display:none}
@@ -275,5 +393,61 @@ body.drawer-open main{pointer-events:none}
     line-height:1.45;
     padding:10px 18px;
   }
+  /* 实测 toast 与 FAB 重叠 6px：选中家具时 FAB 会显示，toast 必须让位 */
+  body.fab-open #toast{bottom:calc(140px + env(safe-area-inset-bottom, 0px))}
+}
+
+/* ============================================================
+   横屏紧凑模式（高度 < 480px）
+   实测：iPhone 14 横 844×390 时 header 占 40.5%，画布只剩 202px。
+   横屏竖向空间稀缺 → 顶栏压到极限，操作坞与 HUD 整体缩小避让。
+   ============================================================ */
+@media (max-height:480px) and (orientation:landscape){
+  header{padding:4px 8px;min-height:42px;gap:5px}
+  .seg .btn{min-height:34px;padding:5px 9px}
+  #paneBtns .btn{min-height:34px;padding:5px 8px}
+  #dock{bottom:calc(6px + env(safe-area-inset-bottom, 0px));gap:5px}
+  .dock-tools .btn{min-height:34px;padding:5px 9px;font-size:12px}
+  .dock-history .btn{min-height:34px;min-width:36px;padding:5px 7px;font-size:15px}
+  #fab{bottom:calc(46px + env(safe-area-inset-bottom, 0px));padding:3px}
+  #fab .btn{min-height:34px;padding:6px 10px;font-size:12px}
+  body.fab-open #dock{bottom:calc(50px + env(safe-area-inset-bottom, 0px))}
+  body.fab-open #toast{bottom:calc(46px + env(safe-area-inset-bottom, 0px))}
+  /* 摇杆与退出按钮在横屏要更小，否则吃掉大半个画面 */
+  #joy{width:104px;height:104px;left:16px;bottom:16px}
+  #joy i{width:46px;height:46px;margin:-23px 0 0 -23px}
+  #walkExit{bottom:16px;right:12px;min-height:34px;padding:6px 10px;font-size:12px}
+  .scalebar{bottom:8px;left:10px;padding:4px 8px;font-size:11px}
+  #view3dTools{top:6px;right:6px}
+  #view3dTools .btn{min-height:30px;padding:4px 8px;font-size:11px}
+}
+
+/* ============================================================
+   欢迎层修复
+   实测 bug：.welcome 用 inset:0 铺满整个画布（586px 高），z-index 8，
+   首次进入时吞掉全部触摸——点家具 pointer 事件 0 到达，用户以为应用卡死。
+   修法：① 遮罩可点关闭；② 卡片不再顶天立地；③ 移动端缩小。
+   ============================================================ */
+.welcome{cursor:default}
+.welcome-close,.welcome-card .btn{position:relative;z-index:2}
+/* 点遮罩（卡片之外）关闭：JS 绑定在 #welcome 上，这里给出可点提示 */
+@media (max-width:760px){
+  .welcome-card{padding:22px 20px;border-radius:18px}
+  .welcome-card h2{font-size:23px;margin:10px 0 6px}
+  .welcome-card p{font-size:12px;margin:0 0 16px}
+  .welcome-actions .btn{min-height:44px;padding:11px 14px}
+  .welcome-kicker{font-size:9px;letter-spacing:1.6px}
+  /* 卡片不再铺满：上下留出可点的空隙，误触也能关闭 */
+  .welcome{align-content:center}
+}
+
+/* ============================================================
+   3D 漫游 HUD 安全区适配
+   实测：摇杆固定 left:28/bottom:28，退出按钮 right:16/bottom:28，
+   在 iPhone（有 home indicator）上会压到系统手势区。
+   ============================================================ */
+@media (pointer:coarse){
+  #joy{left:calc(16px + env(safe-area-inset-left, 0px));bottom:calc(20px + env(safe-area-inset-bottom, 0px))}
+  #walkExit{right:calc(12px + env(safe-area-inset-right, 0px));bottom:calc(20px + env(safe-area-inset-bottom, 0px))}
 }
 

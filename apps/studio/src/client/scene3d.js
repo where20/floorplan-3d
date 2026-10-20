@@ -16,6 +16,7 @@ import {CSS2DRenderer, CSS2DObject} from 'three/addons/renderers/CSS2DRenderer.j
  * editor.mjs 与本文件都作为 type=module 按顺序加载，FloorplanCore 一定先就绪。 */
 const bridge = window.FloorplanCore?.view;
 if (!bridge) throw new Error('FloorplanCore.view is not available — editor.mjs must load first');
+const COARSE = bridge.isCoarse;
 
 const $ = s => document.querySelector(s);
 const stage = $('#stage'), host = $('#view3d');
@@ -33,7 +34,7 @@ const renderAll = bridge.renderAll;
 const snap = bridge.snap;
 const commit = bridge.commit;
 /* WALLS / ROOMS 会随户型切换变化，必须每次现取，不能解构成常量 */
-const planGeometry = () => ({ WALLS: bridge.WALLS, ROOMS: bridge.ROOMS });
+const planGeometry = () => bridge.plan;
 /* state / ui.sel 同理：state 对象在 replace/undo 后会换引用，selection 是活对象 */
 const state = new Proxy({}, {
   get(_, k){ return bridge.state[k]; },
@@ -48,6 +49,8 @@ const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
 const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit'};
 
 let inited = false, active = false, raf = 0, anim = null, fly = null;
+/* WebGL 初始化失败时记住原因：让 exit() 能安全短路，也让外部能判断为什么没有 3D */
+let failed = null;
 let renderer, labelRenderer, scene, camera, orbit, walkCtl, hemi, sun, ground, glassMat, wallMat, capMat, frameMat;
 let archFloor, archUp, furnG, labelG, lampG, colliders = [], selKey = null, selHelper = null;
 let sigArch = '', sigFurn = '', sigLabels = '', grow = 1, furnGrow = 1;
@@ -56,7 +59,15 @@ const doors = [], keys = {};
 /* ======================= 初始化 ======================= */
 function init(){
   if (inited) return; inited = true;
-  renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+  try {
+    renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+  } catch (err) {
+    /* WebGL 不可用（老设备 / 禁用了硬件加速 / 隐私模式）。
+     * 必须把 inited 退回 false，否则后续 exit() 会在半初始化的状态上崩。 */
+    inited = false;
+    failed = err;
+    throw err;
+  }
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(SW(), SH());
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -810,6 +821,7 @@ function shapeOf(poly, flip){ const s = new THREE.Shape(); poly.forEach(([x, y],
 
 function buildArch(){
   clearGroup(archFloor); clearGroup(archUp); lampG.clear(); doors.length = 0; colliders = [];
+  const {DOORS, WINS, SLIDES} = planGeometry();
   const top = opt.cut;
   planGeometry().ROOMS.forEach(r => {
     const m = floorMat(state.rooms[r.id].mat), bay = r.counted === false;
@@ -934,6 +946,7 @@ const clamp01 = t => Math.max(0, Math.min(1, t));
 const pose = (t, p) => ({t, p});
 // 与当前 2D 视口完全重合的正俯视位姿：透视相机在该高度下，地面可视高度 = 2D 视口高度
 function planPose(){
+  const view = bridge.view;
   const cx = view.x0 + SW()/2/view.s, cy = view.y0 + SH()/2/view.s, visH = SH()/view.s/1000;
   const dist = visH / 2 / Math.tan(FOV/2*Math.PI/180), t = new THREE.Vector3(wx(cx), 0, wz(cy));
   return pose(t, new THREE.Vector3(t.x, dist, t.z + 1e-4));
@@ -988,6 +1001,9 @@ async function enter(){
   stage.classList.remove('animating');
 }
 async function exit(){
+  /* 从未成功初始化就退出：orbit / camera 都不存在，直接返回。
+   * 否则会在 undefined 上赋值，抛 TypeError 把调用方的状态机一起带崩。 */
+  if (!inited) { active = false; stage.classList.remove('is3d', 'animating'); return; }
   if (opt.mode === 'walk'){ walkCtl.unlock(); stopTouchWalk(); $('#hint3d').textContent = HINT_ORBIT; $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir); orbit.target.copy(camera.position).addScaledVector(dir, 3).setY(0); opt.mode = 'orbit'; syncModeBtns(); }
   fly = null; orbit.enabled = false; showLabels(false); stage.classList.add('animating');
@@ -1197,5 +1213,7 @@ window.View3D = {
   walking:() => active && opt.mode === 'walk',
   /* 切换户型：几何变了，缓存签名失效，需要整体重建（未进 3D 时下次进入自动重建） */
   reload(){ sigArch = sigFurn = sigLabels = ''; if (active) sync(true); },
+  /* WebGL 是否可用。false 时编辑器会给出提示并留在 2D，而不是卡死。 */
+  available:() => !failed && inited,
 };
 

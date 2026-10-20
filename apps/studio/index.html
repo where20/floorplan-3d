@@ -34,64 +34,73 @@
       <button class="btn" data-view="2d" data-en="2D Plan">2D 平面</button>
       <button class="btn" data-view="3d" data-en="3D Scene">3D 场景</button>
     </div>
-    <div class="grp only2d" id="tools">
-      <button class="btn on" data-tool="select" title="选择 / 移动 (V)" data-en-title="Select / Move (V)" data-en="Select">选择</button>
-      <button class="btn" data-tool="measure" title="测量 (M)" data-en-title="Measure (M)" data-en="Measure">测量</button>
-      <button class="btn" data-tool="demolish" title="拆改非承重墙 (X)" data-en-title="Demolish non-bearing walls (X)" data-en="Demolish">拆改墙体</button>
-    </div>
-    <div class="grp only2d">
-      <button class="btn" id="zoomOut" title="缩小" data-en-title="Zoom out">−</button>
-      <button class="btn" id="zoomIn" title="放大" data-en-title="Zoom in">＋</button>
-      <button class="btn" id="fit" title="适应窗口 (F)" data-en-title="Fit to window (F)" data-en="Fit">适应</button>
-      <button class="btn" id="s60" title="按 1:60 显示（与原图同比例）" data-en-title="Show at 1:60 (same scale as the original plan)">1:60</button>
-      <button class="btn" id="s100" title="按 1:100 显示" data-en-title="Show at 1:100">1:100</button>
-    </div>
-    <div class="grp only3d" id="modes3d">
-      <button class="btn on" data-mode="orbit" data-en="Orbit">鸟瞰</button>
-      <button class="btn" data-mode="walk" data-en="Walk">漫游</button>
-    </div>
-    <div class="grp only3d">
-      <button class="btn" id="vIso" data-en="Iso">斜视</button>
-      <button class="btn" id="vTop" data-en="Top">俯视</button>
-    </div>
-    <div class="grp">
-      <button class="btn" id="undo" title="撤销 (Ctrl+Z)" data-en-title="Undo (Ctrl+Z)" data-en="Undo">撤销</button>
-      <button class="btn" id="redo" title="重做 (Ctrl+Shift+Z)" data-en-title="Redo (Ctrl+Shift+Z)" data-en="Redo">重做</button>
-      <button class="btn danger" id="clearAll" title="清空所有家具家电（可撤销）" data-en-title="Remove all furniture and appliances (undoable)" data-en="Clear">清空布置</button>
-    </div>
-    <div class="grp only2d" id="layers">
-      <button class="btn chip on" data-layer="dims" data-en="Dims">尺寸</button>
-      <button class="btn chip on" data-layer="labels" data-en="Rooms">房间</button>
-      <button class="btn chip on" data-layer="furn" data-en="Furniture">家具</button>
-      <button class="btn chip" data-layer="grid" data-en="Grid">网格</button>
-      <button class="btn chip" data-layer="bearing" data-en="Bearing walls">承重墙</button>
-      <button class="btn chip on" data-layer="wallSnap" title="拖动家具时贴墙吸附" data-en-title="Snap furniture to walls while dragging" data-en="Wall snap">贴墙吸附</button>
-    </div>
-    <div class="grp only3d">
-      <button class="btn chip on" data-cut="2.8" data-en="Full walls">全高墙</button>
-      <button class="btn chip" data-cut="1.2" data-en="Cut walls">剖切墙</button>
-    </div>
-    <div class="grp only3d" id="toggles3d">
-      <button class="btn chip on" data-t="furn" data-en="Furniture">家具</button>
-      <button class="btn chip on" data-t="labels" data-en="Labels">房间名</button>
-      <button class="btn chip" data-t="night" data-en="Night">夜景</button>
-    </div>
-    <div class="grp only3d"><label class="range"><span data-en="Sun">日照</span> <input type="range" id="sun" min="7" max="18" step=".25" value="10" style="width:84px"><span id="sunT">10:00</span></label></div>
     <div class="spacer"></div>
-    <div class="grp" id="langSel" role="group" aria-label="Language / 语言">
-      <button class="btn chip" data-lang="zh" title="简体中文">简</button>
-      <button class="btn chip" data-lang="zht" title="繁體中文">繁</button>
-      <button class="btn chip" data-lang="en" title="English">EN</button>
-    </div>
-    <button class="btn" id="fullscreen" title="全屏 (Shift+F)" style="border:1px solid var(--line);background:#fff">⛶ 全屏</button>
-    <details class="menu"><summary class="btn" data-en="File ▾">文件 ▾</summary>
-      <div class="menu-pop">
-        <div class="menu-sec"><small class="muted" data-en="Switch plan">切换户型</small><div id="planPicker"></div></div>
-        <button class="btn" id="exportPng" data-en="Export image">导出图片</button>
-        <button class="btn" id="exportJson" data-en="Export plan JSON">导出方案 JSON</button>
-        <button class="btn" id="importJson" data-en="Import plan">导入方案</button>
-        <button class="btn danger" id="reset" data-en="Reset to default">重置为默认方案</button>
-      </div></details>
+
+    <!-- 低频操作集中到这里：桌面端是一个下拉弹层，窄屏是一个底部上拉的浮层。
+         单一 DOM 节点，桌面/移动共用，不需要维护两份。 -->
+    <details class="menu" id="moreMenu"><summary class="btn" id="moreBtn" aria-label="更多操作" title="更多操作 (尺寸 / 图层 / 文件 / 语言)">
+      <span class="more-dots" aria-hidden="true">⋯</span><span class="more-label" data-en="More">更多</span></summary>
+      <div class="menu-pop menu-sheet">
+        <div class="sheet-sec">
+          <small class="muted" data-en="Scale">尺寸</small>
+          <div class="grp" id="scaleGrp">
+            <button class="btn" id="zoomOut" title="缩小" data-en-title="Zoom out">−</button>
+            <button class="btn" id="zoomIn" title="放大" data-en-title="Zoom in">＋</button>
+            <button class="btn" id="fit" title="适应窗口 (F)" data-en-title="Fit to window (F)" data-en="Fit">适应</button>
+            <button class="btn" id="s60" title="按 1:60 显示（与原图同比例）" data-en-title="Show at 1:60 (same scale as the original plan)">1:60</button>
+            <button class="btn" id="s100" title="按 1:100 显示" data-en-title="Show at 1:100">1:100</button>
+          </div>
+        </div>
+        <div class="sheet-sec only2d">
+          <small class="muted" data-en="Layers">图层</small>
+          <div class="grp" id="layers">
+            <button class="btn chip on" data-layer="dims" data-en="Dims">尺寸</button>
+            <button class="btn chip on" data-layer="labels" data-en="Rooms">房间</button>
+            <button class="btn chip on" data-layer="furn" data-en="Furniture">家具</button>
+            <button class="btn chip" data-layer="grid" data-en="Grid">网格</button>
+            <button class="btn chip" data-layer="bearing" data-en="Bearing walls">承重墙</button>
+            <button class="btn chip on" data-layer="wallSnap" title="拖动家具时贴墙吸附" data-en-title="Snap furniture to walls while dragging" data-en="Wall snap">贴墙吸附</button>
+          </div>
+        </div>
+        <div class="sheet-sec only3d">
+          <small class="muted" data-en="Display">显示</small>
+          <div class="grp">
+            <button class="btn chip on" data-cut="2.8" data-en="Full walls">全高墙</button>
+            <button class="btn chip" data-cut="1.2" data-en="Cut walls">剖切墙</button>
+          </div>
+          <div class="grp" id="toggles3d">
+            <button class="btn chip on" data-t="furn" data-en="Furniture">家具</button>
+            <button class="btn chip on" data-t="labels" data-en="Labels">房间名</button>
+            <button class="btn chip" data-t="night" data-en="Night">夜景</button>
+          </div>
+          <label class="range"><span data-en="Sun">日照</span> <input type="range" id="sun" min="7" max="18" step=".25" value="10"><span id="sunT">10:00</span></label>
+        </div>
+        <div class="sheet-sec">
+          <small class="muted" data-en="File">文件</small>
+          <div class="menu-sec"><small class="muted" data-en="Switch plan">切换户型</small><div id="planPicker"></div></div>
+          <div class="grp sheet-row">
+            <button class="btn" id="exportPng" data-en="Export image">导出图片</button>
+            <button class="btn" id="exportJson" data-en="Export plan JSON">导出方案 JSON</button>
+            <button class="btn" id="importJson" data-en="Import plan">导入方案</button>
+          </div>
+        </div>
+        <div class="sheet-sec">
+          <small class="muted" data-en="Other">其他</small>
+          <div class="grp sheet-row">
+            <div class="grp" id="langSel" role="group" aria-label="Language / 语言">
+              <button class="btn chip" data-lang="zh" title="简体中文">简</button>
+              <button class="btn chip" data-lang="zht" title="繁體中文">繁</button>
+              <button class="btn chip" data-lang="en" title="English">EN</button>
+            </div>
+            <button class="btn" id="fullscreen" title="全屏 (Shift+F)" data-en="Fullscreen">⛶ <span data-en="Fullscreen">全屏</span></button>
+          </div>
+          <div class="grp sheet-row">
+            <button class="btn danger" id="clearAll" title="清空所有家具家电（可撤销）" data-en-title="Remove all furniture and appliances (undoable)" data-en="Clear">清空布置</button>
+            <button class="btn danger" id="reset" data-en="Reset to default">重置为默认方案</button>
+          </div>
+        </div>
+      </div>
+    </details>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
   </header>
 
@@ -128,7 +137,40 @@
     </div>
     <div class="scalebar" id="scalebar"><span id="sbText">1 m</span><div class="bar" id="sbBar"></div></div>
     <div class="modehint" id="modehint"></div>
+
+    <!-- 画布底部操作坞：窄屏常驻，宽屏隐藏（宽屏这些操作仍在工具面板 / 快捷键里）。
+         顶栏只保留「切面板 / 2D-3D / 更多」，把整屏 27~34% 的高度还给图纸。 -->
+    <div id="dock" class="only2d">
+      <div class="grp seg dock-tools" id="tools" role="group" aria-label="工具">
+        <button class="btn on" data-tool="select" title="选择 / 移动 (V)" data-en-title="Select / Move (V)" data-en="Select">选择</button>
+        <button class="btn" data-tool="measure" title="测量 (M)" data-en-title="Measure (M)" data-en="Measure">测量</button>
+        <button class="btn" data-tool="demolish" title="拆改非承重墙 (X)" data-en-title="Demolish non-bearing walls (X)" data-en="Demolish">拆改墙体</button>
+      </div>
+      <div class="grp dock-history">
+        <button class="btn" id="undo" title="撤销 (Ctrl+Z)" data-en-title="Undo (Ctrl+Z)" aria-label="撤销" data-en="Undo">↶</button>
+        <button class="btn" id="redo" title="重做 (Ctrl+Shift+Z)" data-en-title="Redo (Ctrl+Shift+Z)" aria-label="重做" data-en="Redo">↷</button>
+      </div>
+    </div>
+
+    <!-- 3D 视角 / 漫游模式切换（原本在顶栏，窄屏移到画布右上角） -->
+    <div id="view3dTools">
+      <div class="grp only3d" id="modes3d">
+        <button class="btn on" data-mode="orbit" data-en="Orbit">鸟瞰</button>
+        <button class="btn" data-mode="walk" data-en="Walk">漫游</button>
+      </div>
+      <div class="grp only3d">
+        <button class="btn" id="vIso" data-en="Iso">斜视</button>
+        <button class="btn" id="vTop" data-en="Top">俯视</button>
+      </div>
+    </div>
+
     <div id="fab"></div>
+    <section id="welcome" class="welcome" hidden aria-labelledby="welcomeTitle">
+      <div class="welcome-card"><span class="welcome-kicker">MAKE YOUR SPACE</span><button id="welcomeClose" class="welcome-close" aria-label="关闭">×</button>
+        <h2 id="welcomeTitle">把喜欢的家，<br>一点点搭出来。</h2><p>先逛逛三维样板间，或从平面图开始改造。每一步都可以撤销。</p>
+        <div class="welcome-actions"><button class="btn primary" id="welcomeExplore">逛逛 3D 样板间 ↗</button><button class="btn" id="welcomeEdit">从平面图开始</button></div>
+      </div>
+    </section>
   </main>
 
   <aside class="right"><div id="panel"></div></aside>
