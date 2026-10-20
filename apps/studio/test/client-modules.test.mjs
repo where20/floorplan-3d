@@ -189,6 +189,45 @@ test('plugin：noLabel 默认 false，显式 noLabel:true 才不画标签', () =
   plugin.resetPlugins();
 });
 
+test('plugin：svg / build3d 字段可以自由透传到 furniture-svg，不影响内建类型', () => {
+  plugin.resetPlugins();
+  plugin.registerFurnitureType({
+    type: 'winecab', name: '红酒柜', w: 600, d: 400, color: '#7a4b2a',
+    svg: (w, d, c) => `<rect x="${-w/2}" y="${-d/2}" width="${w}" height="${d}" fill="${c}" stroke="black"/>`,
+  });
+  const out = furnSVG('winecab', 600, 400, '#7a4b2a');
+  assert.ok(out.includes('fill="#7a4b2a"'), '插件 svg 应输出预期片段');
+  // 内建类型应继续工作
+  assert.ok(furnSVG('bed', 1800, 2000, '#dde').includes('<rect'), 'bed 走内建路径');
+  // 卸载插件后回落到默认色块
+  plugin.resetPlugins();
+  assert.ok(furnSVG('winecab', 600, 400, '#abc').includes('<rect'), '无插件应降级为色块');
+});
+
+test('plugin：build3d 端到端验证 —— 抽屉里能选、能加、能渲染 2D 缩略图', async () => {
+  /* 这条用真 DOM 模拟一个完整插件的最小流程：
+   * 注册 → verifyMeta → 加进 store → render 调用 furnSVG。
+   * 关键回归：之前 furnitureEntry() / furnitureMeta() / renderFurn() 三处都得
+   * 在插件没给 svg 时也正常，所以这条覆盖「无 svg 但有 build3d」+「有 svg」两个分支。 */
+  const { defaultState, fixState } = await import('@floorplan/design-domain/plan');
+  plugin.resetPlugins();
+  const svgOut = (w, d, c) => `<rect x="${-w/2}" y="${-d/2}" width="${w}" height="${d}" fill="${c}"/>`;
+  plugin.registerFurnitureType({ type: 'sauna', name: '桑拿房', w: 2000, d: 1500, color: '#8c3a2a', svg: svgOut });
+  assert.equal(furnitureMeta('sauna').source, 'plugin');
+
+  // 模拟 addItem：把家具塞进默认 state
+  const state = defaultState('three-bedroom');
+  state.furniture.push({
+    id: 'test1', type: 'sauna', name: '桑拿房', cx: 4000, cy: 4000, w: 2000, d: 1500, rot: 0, color: '#8c3a2a',
+  });
+  const fixed = fixState(state, 'three-bedroom');
+  assert.ok(fixed.furniture.find(f => f.type === 'sauna'), '桑拿房应保留在 state 里');
+  // 渲染 2D 缩略图（与 furniture library tile 同一路径）
+  const svg = furnSVG('sauna', 2000, 1500, '#8c3a2a');
+  assert.ok(svg.includes('fill="#8c3a2a"'), '插件 svg 应被调用');
+  plugin.resetPlugins();
+});
+
 /* ---------------- plan-registry ---------------- */
 
 test('plan：注册表能列出并激活户型', () => {

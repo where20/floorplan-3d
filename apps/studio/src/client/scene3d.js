@@ -16,6 +16,11 @@ import {
   darker, lighter, legs, metal, chrome, hwMat, blackMetal, mirror, ceramic, fabric,
   woodM, screenMat, glowMat, pull, knob, fronts, vasePts, vase, tableLamp, plate,
 } from './view3d/kit.mjs';
+import { getFurnitureType } from './core/plugin.mjs';
+
+/* 插件 build3d(f, ctx) 拿到 ctx.kit —— 几何/材质工具子集放在文件下方（M 之后），
+ * 因为它需要顶层常量 M（mm → m）。在 buildFurniture() 被调用时它们都已就绪。 */
+// （kitExports 实际定义放在文件下方、紧跟 M 之后，确保所有依赖已就绪）
 
 /* 编辑器桥接：editor.mjs 现在是 ES module，不再往 window 挂隐式全局，
  * 所以 3D 侧显式从 FloorplanCore.view 取所需能力（状态 / 几何 / 选择 / 文案）。
@@ -53,6 +58,17 @@ const OX = 6000, OY = 5300, H = 2.8, FOV = 45;       // 户型中心放在世界
 const wx = x => (x - OX) / 1000, wz = y => (y - OY) / 1000, M = v => v / 1000;
 const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
 const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit'};
+
+/* 暴露给插件 build3d(f, ctx) 的工具子集。放在 M 声明之后以保证：插件只在
+ * buildFurniture() 被调用时才执行（届时所有顶层常量已初始化）。 */
+const kitExports = {
+  THREE,
+  box, rbox, cyl, lathe, rod, tube, blob, ring, rrect, shell,
+  pull, knob, fronts, vase, vasePts, tableLamp, plate, legs,
+  hwMat, ceramic, metal, chrome, fabric, woodM, screenMat, glowMat, mirror, blackMetal,
+  darker, lighter, mat,
+  M,
+};
 
 let inited = false, active = false, raf = 0, anim = null, fly = null;
 /* WebGL 初始化失败时记住原因：让 exit() 能安全短路，也让外部能判断为什么没有 3D */
@@ -168,7 +184,37 @@ function init(){
 
 
 /* ======================= 家具模型（局部坐标：背面朝 -z） ======================= */
+/* 家具模型入口。插件优先：registerFurnitureType({ build3d }) 注入的模型
+ * 优先于内建 switch。
+ *
+ * 插件签名：build3d(f, ctx) → THREE.Object3D
+ *   f    当前家具条目（type / name / w / d / cx / cy / rot / color …）
+ *   ctx.M       mm → m 的换算（内建建模全部用米）
+ *   ctx.kit     建模工具箱，其中 kit.THREE 就是 three 本体，
+ *               还有 box / rbox / cyl / lathe / rod / blob / ring / shell /
+ *               pull / fronts / ceramic / woodM / fabric 等常用件
+ *
+ * 局部坐标约定与内建一致：原点在家具中心底面，背面朝 -z；
+ * 位置、朝向、userData.fid 由 finalizeFurniture() 统一收尾，插件不用自己算。 */
 function buildFurniture(f){
+  const plugin = getFurnitureType?.(f.type);
+  if (plugin?.build3d){
+    const obj = plugin.build3d(f, { M, kit: kitExports });
+    if (!obj?.userData) obj.userData = {};
+    return finalizeFurniture(obj, f);
+  }
+  return finalizeFurniture(buildFurnitureBuiltin(f), f);
+}
+
+/* 内建模型原本自己写位置/朝向/fid，抽出来统一给两条路径复用 */
+function finalizeFurniture(g, f){
+  g.position.set(wx(f.cx), 0, wz(f.cy));
+  g.rotation.y = -f.rot * Math.PI/180;       // 平面顺时针旋转 → 绕 Y 轴负向
+  g.userData.fid = f.id;
+  return g;
+}
+
+function buildFurnitureBuiltin(f){
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
   switch (f.type){
     case 'bed': {
@@ -649,9 +695,6 @@ function buildFurniture(f){
     }
     default: g.add(box(w, .8, d, c));
   }
-  g.position.set(wx(f.cx), 0, wz(f.cy));
-  g.rotation.y = -f.rot * Math.PI/180;       // 平面顺时针旋转 → 绕 Y 轴负向
-  g.userData.fid = f.id;
   return g;
 }
 

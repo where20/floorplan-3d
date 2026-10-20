@@ -1,8 +1,9 @@
 /* 家具 2D 图例：furnSVG(type, w, d, color) → SVG 片段字符串
  * 每个 case 以「局部坐标原点 = 家具中心」绘制（调用方负责 translate+rotate）。
- * 新增家具类型：library.mjs 登记条目 → 这里加 case（2D） → view3d/build-furniture.mjs 加 case（3D）
- * 或运行时用 plugin.registerFurnitureType() 注入（见 core/plugin.mjs）。 */
+ * 新增家具类型：library.mjs 登记条目 → 这里加 case（2D） → view3d/kit.mjs 加 case（3D）
+ * 或运行时用 plugin.registerFurnitureType({ svg, build3d }) 注入（见 core/plugin.mjs）。 */
 import { shade } from './color.mjs';
+import { getFurnitureType } from '../core/plugin.mjs';
 
 /* ======================= 家具图例 ======================= */
 export const STROKE_STYLE = 'stroke="#3d3a34" stroke-width="1" vector-effect="non-scaling-stroke"';
@@ -12,8 +13,17 @@ const ln = (x1,y1,x2,y2,ex='') => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${
 const pa = (d,f='none',ex='') => `<path d="${d}" fill="${f}" ${STROKE_STYLE} ${ex}/>`;
 const DASH = 'stroke-dasharray="4 3"';
 
-/** 家具 2D 图例（局部坐标 = 家具中心）。未知 type 降级为色块矩形。 */
+/** 家具 2D 图例（局部坐标 = 家具中心）。
+ * 优先调用插件 registerFurnitureType({ svg }) 注入的渲染函数，
+ * 找不到时回落到内建 switch；都没有则降级为色块矩形。 */
 export function furnSVG(t,w,d,c){
+  const plugin = getFurnitureType(t);
+  if (plugin?.svg) return plugin.svg(w, d, c);
+  return svgFallback(t, w, d, c);
+}
+
+/* 兜底用的内建形状表 —— render-furniture-* 与插件同时存在时插件优先 */
+function svgFallback(t,w,d,c){
   const x = -w/2, y = -d/2, m = Math.min(w,d);
   switch (t){
     case 'bed': {

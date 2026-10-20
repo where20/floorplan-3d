@@ -75,6 +75,40 @@ things into the kit after the renderer exists:
 Keep it that way: anything that only *builds geometry* belongs in the kit; anything that
 reads or writes scene state belongs in `scene3d.js`.
 
+## Registering a custom furniture type
+
+Runtime plugins extend the library without editing core code. Register through
+`FloorplanCore.plugins`, and the item appears in the furniture drawer immediately
+(grouped by its `cat`, creating a new group if the name is new).
+
+```js
+FloorplanCore.plugins.registerFurnitureType({
+  type: 'sauna',            // unique id
+  name: '桑拿房',
+  w: 2000, d: 1500,         // real size in mm
+  color: '#8c3a2a',
+  cat: '自定义',            // drawer group
+  // optional: 2D plan glyph, (w, d, color) => SVG fragment, centred on origin
+  svg: (w, d, c) => `<rect x="${-w/2}" y="${-d/2}" width="${w}" height="${d}" fill="${c}"/>`,
+  // optional: 3D model, (furnitureItem, ctx) => THREE.Object3D
+  build3d: (f, ctx) => {
+    const g = new ctx.kit.THREE.Group();
+    g.add(new ctx.kit.THREE.Mesh(
+      new ctx.kit.THREE.BoxGeometry(ctx.M(f.w), 1.2, ctx.M(f.d)),
+      ctx.kit.ceramic({ color: f.color })));
+    return g;
+  },
+});
+
+// then place it like any built-in item
+FloorplanCore.api.addFurniture('sauna', 4200, 4200);
+```
+
+`ctx.M` converts mm to metres (all 3D units are metres), and `ctx.kit` exposes the
+whole modelling toolchain — `kit.THREE` plus every geometry / material helper.
+Both fields are optional: omit `svg` and the type falls back to a plain coloured
+rectangle; omit `build3d` and the type falls back to a plain box.
+
 ## Extension rules
 
 1. Add new editor capabilities behind `FloorplanCore`; do not mutate editor globals from feature modules.

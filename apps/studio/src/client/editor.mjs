@@ -22,6 +22,7 @@ import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from './core/geometry
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans } from './core/plan-registry.mjs';
+import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
 
@@ -753,12 +754,34 @@ document.addEventListener('keydown', e => {
 });
 
 /* ======================= 家具库 ======================= */
+/* 合并内置 LIB 与插件注册的家具：
+ *   1) 插件条目按各自 cat 字段落到同名的分类下；
+ *   2) 分类名是 LIB 里没有的，单独开新区。
+ * data-key "ci:ii" 走内置；"p:type" 走插件，统一由 itemOf() 分发。 */
+function buildLibrarySections(){
+  const sections = LIB.map(c => ({ cat: c.cat, items: c.items.map((it,ii) => ({ source:'lib', ci: LIB.indexOf(c), ii, type: it[0], name: it[1], w: it[2], d: it[3], color: it[4] }))}));
+  const seen = new Map(sections.map((s, i) => [s.cat, i]));
+  for (const p of allPluginItems()){
+    const meta = furnitureMeta(p.type);
+    if (!meta) continue;
+    const i = seen.get(p.cat);
+    const item = { source:'plugin', type: meta.type, name: meta.name, w: meta.w, d: meta.d, color: meta.color };
+    if (i == null){ sections.push({ cat: p.cat, items: [item] }); seen.set(p.cat, sections.length - 1); }
+    else sections[i].items.push(item);
+  }
+  return sections.filter(s => s.items.length);
+}
+
+function allPluginItems(){ return [...core_plugin.listFurnitureTypes()].map(type => ({ type, cat: core_plugin.getFurnitureType(type)?.cat ?? '插件' })); }
+
 function buildLib(){
-  $('#lib').innerHTML = `<div class="library-tools"><input id="furnitureSearch" type="search" placeholder="搜索家具…" aria-label="搜索家具"><select id="furnitureCategory" aria-label="家具分类"><option value="">全部分类</option>${LIB.map((c,ci)=>`<option value="${ci}">${esc(nm(c.cat))}</option>`).join('')}</select></div>` + LIB.map((c,ci) => `<section class="library-category" data-category="${ci}"><h4>${nm(c.cat)}</h4><div class="lib-grid">${c.items.map((it,ii) => {
-    const [t,n,w,d,col] = it, pad = Math.max(w,d)*.08;
-    return `<div class="item" data-key="${ci}:${ii}" data-search="${esc(`${n} ${t} ${c.cat}`.toLowerCase())}" title="${tr('点击添加，或拖到平面图中的指定位置', 'Click to add, or drag onto the plan')}">
-      <svg viewBox="${-w/2-pad} ${-d/2-pad} ${w+2*pad} ${d+2*pad}">${furnSVG(t,w,d,col)}</svg><b>${esc(nm(n))}</b><small>${w}×${d}</small></div>`;
-  }).join('')}</div></section>`).join('') + `<div class="hint">${tr(
+  const sections = buildLibrarySections();
+  const renderItem = (item) => {
+    const {w, d} = item, pad = Math.max(w,d)*.08;
+    return `<div class="item" data-key="${item.source === 'lib' ? `${item.ci}:${item.ii}` : `p:${item.type}`}" data-search="${esc(`${item.name} ${item.type} ${item.cat || ''}`.toLowerCase())}" title="${tr('点击添加，或拖到平面图中的指定位置', 'Click to add, or drag onto the plan')}">
+      <svg viewBox="${-w/2-pad} ${-d/2-pad} ${w+2*pad} ${d+2*pad}">${furnSVG(item.type,w,d,item.color)}</svg><b>${esc(nm(item.name))}</b><small>${w}×${d}</small></div>`;
+  };
+  $('#lib').innerHTML = `<div class="library-tools"><input id="furnitureSearch" type="search" placeholder="搜索家具…" aria-label="搜索家具"><select id="furnitureCategory" aria-label="家具分类"><option value="">全部分类</option>${sections.map((s,i)=>`<option value="${i}">${esc(nm(s.cat))}</option>`).join('')}</select></div>` + sections.map((s,ci) => `<section class="library-category" data-category="${ci}"><h4>${esc(nm(s.cat))}</h4><div class="lib-grid">${s.items.map(renderItem).join('')}</div></section>`).join('') + `<div class="hint">${tr(
     `家具按真实尺寸（mm）绘制。${COARSE ? '点一下放到画面中央，或按住向右拖到平面图 / 3D 地面上的指定位置（上下滑动为滚动列表）。' : '点击添加到画面中央，或直接拖到平面图 / 3D 地面上。'}添加后可在右侧修改宽深与颜色。`,
     `Furniture is drawn at real size (mm). ${COARSE ? 'Tap to place at the center, or hold and drag right onto the plan / 3D floor (swipe up/down to scroll).' : 'Click to add at the center, or drag onto the plan / 3D floor.'} Edit size and color in the right panel afterwards.`)}</div>`;
   document.querySelectorAll('.item').forEach(el => el.addEventListener('pointerdown', e => {
@@ -777,7 +800,16 @@ function buildLib(){
   $('#furnitureSearch').addEventListener('input', filterLibrary);
   $('#furnitureCategory').addEventListener('change', filterLibrary);
 }
-const itemOf = el => { const [ci, ii] = el.dataset.key.split(':').map(Number); return LIB[ci].items[ii]; };
+const itemOf = el => {
+  const key = el.dataset.key;
+  if (key.startsWith('p:')){
+    const type = key.slice(2);
+    const meta = furnitureMeta(type);
+    return [type, meta?.name ?? type, meta?.w ?? 1000, meta?.d ?? 600, meta?.color ?? '#bbb'];
+  }
+  const [ci, ii] = key.split(':').map(Number);
+  return LIB[ci].items[ii];
+};
 
 // 家具库拖放：用 pointer 事件实现（iPad 上 HTML5 拖放不可靠）。
 // 列表设置了 touch-action:pan-y，竖向滑动交给浏览器滚动（会触发 pointercancel），横向拖动才开始拖放。
@@ -1108,6 +1140,14 @@ window.FloorplanCore = Object.freeze({
     dismissWelcome: closeWelcome,
     isWelcomeOpen: () => !!(welcome && !welcome.hidden),
     toast,
+  }),
+
+  /* 插件注册入口 —— 让外部 JS 代码能在运行时往家具库 / 材料表里加新类型，
+   * 不必打包进 app-shell。注册后立即出现在抽屉里、可以 addFurniture 摆放。 */
+  plugins: Object.freeze({
+    registerFurnitureType: def => { core_plugin.registerFurnitureType(def); renderPanel(); buildLib(); renderAll(); return def; },
+    registerMaterial: def => core_plugin.registerMaterial(def),
+    on: core_plugin.onPluginEvent,
   }),
 
   /* 3D 桥接：只暴露 scene3d.js 真正需要的读写能力 */
