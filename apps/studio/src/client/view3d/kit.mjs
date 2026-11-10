@@ -157,7 +157,11 @@ export function fronts(g, x0, y0, w, h, z, nx, ny, m, hd = 'bar', hy = null){
   g.add(box(w, h, .002, '#2a2724', x0 + w/2, y0, z + .001));                     // 缝隙里透出的暗色
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++){
     const cx = x0 + pw*(i + .5), yb = y0 + ph*j, drawer = ph < .4 && pw >= ph;
-    g.add(rbox(pw - gap, ph - gap, .018, m, cx, yb + gap/2, z + .009, .003));
+    const panel = rbox(pw - gap, ph - gap, .018, m, cx, yb + gap/2, z + .009, .003);
+    /* 交互标记：scene3d 的设备开关靠它找「门板」，
+     * 打开柜门 / 冰箱时只转这些面板，不动柜体。 */
+    panel.userData.actor = 'door';
+    g.add(panel);
     if (hd === 'none') continue;
     if (hd === 'edge'){ g.add(box(pw - .05, .01, .006, '#3c3a37', cx, yb + ph - gap - .018, fz)); continue; }
     if (drawer){ hd === 'knob' ? knob(g, cx, yb + ph/2, fz) : pull(g, Math.min(.3, pw*.45), false, cx, yb + ph/2, fz); continue; }

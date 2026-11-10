@@ -21,6 +21,9 @@ export function registerFurnitureType(def) {
   if (furnitureTypes.has(type)) {
     throw new Error(`furniture type "${type}" is already registered`);
   }
+  if (def.build3d && def.parts) {
+    throw new TypeError(`furniture type "${type}" 只能二选一：build3d（写代码）或 parts（写零件程序）`);
+  }
   furnitureTypes.set(type, Object.freeze({
     name: def.name ?? type,
     w: def.w ?? 1000,
@@ -30,6 +33,9 @@ export function registerFurnitureType(def) {
     noLabel: def.noLabel === true,        // true = 2D 上不画名称标签（默认要画）
     svg: def.svg ?? null,                 // (w,d,color) => SVG 片段
     build3d: def.build3d ?? null,         // (THREE, mats, item) => Object3D
+    /* 零件程序（core/parts-spec.mjs）：声明式写法，比 build3d 短得多，
+     * LLM 能整段写出来。有 parts 时 3D 走 view3d/parts.mjs，build3d 不参与。 */
+    parts: def.parts ? Object.freeze({ ...def.parts }) : null,
   }));
   emit('furniture-type', type);
   return furnitureTypes.get(type);

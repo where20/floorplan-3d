@@ -3,9 +3,15 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "check": "node --check src/index.mjs && node --check src/challenges.mjs && node --check src/play.mjs && node --check src/photo-plan.mjs && node --check src/photo-vision.mjs && node --check src/plan/index.mjs && node --check src/plan/library.mjs && node --check src/plan/three-bedroom.mjs && node --check src/plan/default-furniture.mjs"
+  },
   "exports": {
     ".": "./src/index.mjs",
     "./challenges": "./src/challenges.mjs",
+    "./play": "./src/play.mjs",
+    "./photo-plan": "./src/photo-plan.mjs",
+    "./photo-vision": "./src/photo-vision.mjs",
     "./plan": "./src/plan/index.mjs",
     "./plan/library": "./src/plan/library.mjs"
   }

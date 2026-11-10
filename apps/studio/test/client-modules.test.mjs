@@ -462,6 +462,6 @@ test('自定义户型没给默认布置时是空房间，而不是套用内置�
     EXTENT: { x0: 0, y0: 0, x1: 2000, y1: 2000 },
   });
   assert.deepEqual(domainDefault('empty-test').furniture, [],
-    '绝不能把三室两厅的 46 件家具摆进别人的户型');
+    '绝不能把三室两厅的 47 件家具摆进别人的户型');
   assert.ok(domainDefault('three-bedroom').furniture.length > 40, '内置户型仍应有自己的默认布置');
 });

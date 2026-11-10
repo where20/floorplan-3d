@@ -47,35 +47,21 @@ document.body.append(cloudList);
 
 const challengeCard = document.createElement('section');
 challengeCard.className = 'challenge-card';
+/* 挑战卡放在右侧最前面（首屏第一眼是「玩法」，不是一堆数字）。
+ * 属性面板排在后面由 editor 的 select() 负责滚进视野 —— 两边各让一步，
+ * 既不会「选中家具后右侧毫无变化」，也不会「首屏只剩一排面积表」。 */
 document.querySelector('aside.right').prepend(challengeCard);
+/* 风格预设已统一到「设计玩法」面板（play-panel.js → core.applyStyle），
+ * 这里只保留前后对比，避免两套换风格逻辑并存、规则各改各的。 */
 const createCard = document.createElement('section');
 createCard.className = 'create-card';
-createCard.innerHTML = `<h3>试试不同感觉</h3><p>一键搭配地面与软装颜色，随时可以撤销。</p>
-  <div class="style-presets"><button class="style-preset" data-style="warm"><i style="--swatches:#d8b88a,#b88a62,#e7dccd"></i><b>原木暖居</b></button>
-  <button class="style-preset" data-style="modern"><i style="--swatches:#dfe3e1,#4f6663,#c9ced3"></i><b>清爽现代</b></button>
-  <button class="style-preset" data-style="cream"><i style="--swatches:#ebe6dc,#d9c3a3,#ead8c5"></i><b>柔和奶油</b></button></div>
+createCard.innerHTML = `<h3>前后对比</h3><p>保存一个对比点，改造后随时切回看看。</p>
   <div class="snapshot-tools"><button class="btn" id="saveBefore">☆ 保存对比点</button><button class="btn" id="toggleCompare" disabled>前后切换</button></div>`;
 document.querySelector('aside.right').append(createCard);
 let comparisonSnapshot = null;
 let comparisonCurrent = null;
 let showingComparison = false;
 try { comparisonSnapshot = JSON.parse(localStorage.getItem('floorplan-before-snapshot') || 'null'); } catch { comparisonSnapshot = null; }
-const styleSets = {
-  warm: { floor: 'wood', soft: ['#b88a62','#d8b88a','#e7dccd','#c9a98a'] },
-  modern: { floor: 'tile600', soft: ['#4f6663','#dfe3e1','#c9ced3','#8c9b98'] },
-  cream: { floor: 'marble', soft: ['#ead8c5','#e7dccd','#d9c3a3','#cdbca8'] },
-};
-
-createCard.querySelectorAll('[data-style]').forEach(button => button.addEventListener('click', () => {
-  const before = core.getSnapshot(), style = styleSets[button.dataset.style];
-  const softTypes = new Set(['sofa','cornersofa','armchair','beanbag','bed','rug','baycushion','curtain']);
-  let colorIndex = 0;
-  before.furniture = before.furniture.map(item => softTypes.has(item.type)
-    ? { ...item, color: style.soft[colorIndex++ % style.soft.length] } : item);
-  for (const room of Object.values(before.rooms)) room.mat = style.floor;
-  core.applySnapshot(before);
-  core.toast(`已套用「${button.querySelector('b').textContent}」，可随时撤销`);
-}));
 document.querySelector('#saveBefore').addEventListener('click', () => {
   comparisonSnapshot = core.getSnapshot(); comparisonCurrent = null; showingComparison = false;
   try { localStorage.setItem('floorplan-before-snapshot', JSON.stringify(comparisonSnapshot)); } catch { core.toast('无法在此浏览器保存对比点'); }

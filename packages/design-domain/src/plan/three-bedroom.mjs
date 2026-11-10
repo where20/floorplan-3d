@@ -110,5 +110,5 @@ export const meta = {
 
 /* 默认布置工厂：uid 由调用方注入。
  * 别的户型若不给 defaultFurniture / buildFurniture，默认就是「空房间」——
- * 绝不能回落到本户型，否则会把三室两厅的 46 件家具摆进别人的房子里。 */
+ * 绝不能回落到本户型，否则会把三室两厅的 47 件家具摆进别人的房子里。 */
 export { buildDefaultFurniture as buildFurniture } from './default-furniture.mjs';

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "pnpm --filter @floorplan/studio dev",
     "start": "pnpm --filter @floorplan/studio start",
-    "check": "pnpm -r check",
+    "start:local": "node scripts/start-local-ai.mjs",
+    "start:env": "pnpm --filter @floorplan/studio start:env",
+    "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs",
     "test": "pnpm --filter @floorplan/studio test"
   }
 }

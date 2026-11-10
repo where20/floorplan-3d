@@ -15,23 +15,47 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - Layer toggles: dimensions, room names, furniture, grid, load-bearing walls
 
 **3D Scene**
+- **One-tap render**: the `📷 Render` button in the header jumps straight from 2D into 3D with every panel hidden — just the room, a corner caption, and a 2× PNG export that is ready to share
+- **Scene bar** (bottom of the 3D canvas): eye-level camera presets (`Whole / Living / Master / …`, 1.5 m high with a wide lens, top four rooms by area), four lighting moods (`Dawn / Noon / Dusk / Night`) and the render button — no more digging through the More menu
+- Moods change more than the sun angle: sky gradient, fog colour, hemisphere light, fill light and exposure all switch together; at night every interior light turns on
 - Bird's-eye, oblique, and top-down views; click a room in the list to fly to it
-- Walkthrough mode: WASD + mouse on desktop, virtual joystick on touch devices; click doors to open / close them
-- Toggle between full-height and cut-away walls, time-of-day sunlight slider, night lighting
+- Walkthrough mode: WASD + mouse on desktop, virtual joystick on touch devices; click doors to open / close them. The "Orbit / Walk / Iso / Top" switcher sits in the canvas top-right corner on both wide and narrow screens
+- Toggle between full-height and cut-away walls, time-of-day sunlight slider
 - Detailed furniture models: cabinet door gaps and handles, upholstered headboards, metal and ceramic materials with environment reflections, and more
-- Select and drag furniture in 3D as well, kept in sync with the 2D plan in real time
+- **Tap furniture in 3D** to bring up a floating bar: rotate, **recolour (nine soft-furnishing swatches)**, copy, delete — plus a **⏻ Power** button on appliances, lamps and cabinets
+- **Double-click any appliance to toggle it** (double-tap on touch): the TV lights up, the floor lamp glows and lights its corner, fridge / wardrobe / cabinet doors swing ajar, the washer drum spins, AC louvers tilt, the hob ignites, the sink runs water. This is viewing state only — it never enters the undo stack or the saved plan. The built-in plan ships with a wall-mounted TV in the living room, so there is something to click on the first visit
+- Drag furniture in 3D as well, kept in sync with the 2D plan in real time
+- **Model export**: walls + doors + windows + furniture as `.glb` / `.obj` / `.stl` (1 unit = 1 metre, Y up; opens in Blender, SketchUp and slicers — OBJ carries normals, GLB keeps materials)
 
 **Plans & Statistics**
 - Automatic calculation of room areas and net usable floor area
 - Change the floor material of each room (wood, tiles, marble, terrazzo, carpet, etc.), with cost estimates based on area plus 5% wastage
 - Undo / redo; plans are auto-saved in the browser's local storage
 - Chinese / English UI toggle (button on the right of the top bar; defaults to Chinese and remembers your choice)
-- Export to PNG, export / import plans as JSON
+- Export to PNG, export / import plans as JSON, export the 3D model (GLB / OBJ / STL)
+
+**Design Play (one rule set for the editor and for Agents)**
+- Design check: flags overlaps, blocked door swings, tall units in front of windows, stray items and overcrowded rooms; scores 0–100 (A–D) and lets you click an issue to locate the furniture
+- Auto-fix: spirals outward from a conflict to the nearest legal spot (inside a room, clear of doors, windows and other items), moving the smaller item first; never pushes furniture out of the plan, and one undo reverts everything. If the room really is full it says so instead of doing nothing
+- Nine one-tap style sets (Warm Oak, Clean Modern, Soft Cream, Nordic Oat, Japandi, Quiet Luxury, New Chinese, Industrial Loft, Sage Green) recolour furniture and flooring together
+- Auto-furnish: fills rooms by function and respects furniture relationships — bed with flanking nightstands against a wall, TV unit facing the sofa, coffee table in front of it, chairs around the dining table, sink and hob set into the counter, plants and lamps in corners — while avoiding doors, windows and overlaps (scores a clean 100 / A in the built-in plan)
+- Every action is undoable; changing a style never moves or resizes furniture
+
+**Photo → editable floor plan (three guided steps)**
+- Open the workbench from "🖼 Photo → floor plan" in the right panel or "More → Photo → floor plan"; click "⚡ One click: generate from the sample" to run detect → generate → auto-furnish in a single step
+- ① Add a photo: upload / drop / paste a PNG, JPG, WebP or GIF, or click "Try a sample". Enter just one number — the approximate total width of the home in metres — and the scale is estimated for you; no mm/px knowledge needed
+- ② Check rooms: **offline auto-detection** produces editable room boxes with guessed names. Pipeline: grayscale → multi-cutoff Otsu with a quality score that rewards solid edges and floor coverage instead of fragmentation → tiny connected components (room labels, furniture icons) removed → straight wall lines (door gaps count as bridged, so a door in a short wall no longer erases it) → **both scan directions** (rooms spanning two columns stay whole, walls that exist in only one column are still found) → boxes outside the outer wall shell dropped → adjacent boxes with no wall between them merged back. **Door openings are detected too** and written into the plan as real doors (driving the 3D door leaves, the "blocks a door" check and auto-fix keep-out zones). Rename, re-floor, add, delete, or drag extra boxes on the image
+- ③ Generate: pick a name / style; shared edges become walls, dimension chains are built, furniture is laid out automatically, and the 2D/3D plan is immediately editable
+- The original drawing stays as a translucent underlay with adjustable opacity / visibility; exported JSON carries the plan definition plus the underlay, so importing restores everything
+- Detection is pure front-end bitmap signal processing: zero dependencies, no network, images never leave the browser. Complex drawings can still be calibrated manually in the advanced section
+- Optional AI refinement via MiniMax-M3.1-Flash (default). It is **off by default**: only `npm run start:local` (reads `MINIMAX_API_KEY` from the local `~/.zshenv` for that one process) or an explicit `FLOORPLAN_VLM_API_KEY` turns it on. `npm start` / any deployment never reads local credentials, and the button is tagged "local only". See [ARCHITECTURE.md](ARCHITECTURE.md); the API key stays in server environment variables only
 
 **Full-stack & Playability**
 - Server-side project library with create, auto-save, load, and delete flows
-- Three live challenges: Balanced Designer, Minimal Space, and Family Move-in
+- Six live challenges, including "Flawless Handover" scored from the design-check result
 - Real-time goals, scoring, and three-star completion feedback
+- `POST /api/play` lets an Agent / Skill inspect, restyle, auto-furnish, fix a plan, or turn a traced `spec` into a plan via `from-spec`
+- Bundled Skill at `skills/floorplan-studio/` with a zero-dependency CLI that emits importable plan JSON
 - Atomic local JSON persistence that can later be replaced by SQLite/PostgreSQL
 
 **Mobile**
@@ -56,13 +80,36 @@ pnpm start
 
 Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm test` for tests. Opening `apps/studio/index.html` directly still provides the core editor and offline challenge fallback, while the project library requires the server.
 
-> Three.js is loaded from the jsDelivr CDN, so an internet connection is required the first time you open the 3D scene.
+> Three.js (r160) ships in `apps/studio/vendor/three/` and is served by the app itself, so **opening 3D needs no network** — the old jsDelivr CDN path took up to 16 s for the first byte of 1.27 MB.
+
+## Optional: enabling AI refinement (works fine without it)
+
+Offline auto-detection is the default path — **no key needed to use the whole workbench**. AI refinement only asks a vision model to re-read room names and sizes, and it is off by default, so you configure it yourself:
+
+**Deployment (recommended)** — add these three variables to your platform's environment settings; only the first one is required:
+
+```bash
+FLOORPLAN_VLM_API_KEY=<your-vision-api-key>
+FLOORPLAN_VLM_BASE_URL=https://api.minimaxi.com/v1
+FLOORPLAN_VLM_MODEL=MiniMax-M3.1-Flash
+```
+
+`docker -e`, systemd `Environment=`, or the env-var panel of your hosting platform all work the same way. Restart, then open `/api/vision/status` — `"configured": true` means it took effect and step ① of the workbench shows the "Refine with AI" button.
+
+**Local development** — `pnpm start:local` reads `MINIMAX_API_KEY` from your `~/.zshenv` for that one process only (never printed, never written to disk); the button is tagged "local only".
+
+**Prefer a `.env` file** — `cp apps/studio/.env.example apps/studio/.env`, fill it in, then `pnpm start:env`.
+
+⚠️ Deployments only honour `FLOORPLAN_VLM_*`. A local `MINIMAX_API_KEY` is deliberately ignored under `pnpm start` — **do not copy it to a server**. Keys stay in the server process memory, never in the browser or the repo.
+
+Switching to another OpenAI-compatible vision service only needs `FLOORPLAN_VLM_BASE_URL` / `_MODEL` / `_PATH` — no code change.
 
 ## Keyboard Shortcuts
 
 | Key | Action |
 | --- | --- |
 | `T` | Toggle 2D / 3D |
+| `C` | Enter / leave render mode (3D) |
 | `V` / `M` / `X` | Select / Measure / Modify walls |
 | `R` / `Shift+R` | Rotate selected furniture 90° clockwise / counterclockwise |
 | `Delete` / `Backspace` | Delete selected furniture |
@@ -72,17 +119,56 @@ Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm tes
 | `+` / `-` | Zoom in / out |
 | `[` / `]` | Show / hide the furniture library (left) and the side panel (right) |
 | `Shift + F` | Fullscreen |
-| `Esc` | Cancel current action |
+| `Esc` | Cancel current action / leave render mode |
 | Walkthrough: `WASD` / arrow keys, `Shift`, `E` | Move, walk faster, open / close doors |
 
 ## Stack & Architecture
 
 - Browser: modular vanilla JavaScript, SVG 2D editor, and Three.js r160
-- Server: dependency-free Node.js HTTP API
+- Play rules: `packages/design-domain/src/play.mjs` (check / styles / layout / fix), `src/photo-plan.mjs` (photo spec → plan geometry) and `src/photo-vision.mjs` (offline auto-detection), pure functions shared by the editor, `/api/play`, and the Skill CLI
+- Server: dependency-free Node.js HTTP API; `src/server/vision.mjs` is a pluggable vision-model proxy (MiniMax preset, auto-enabled with local credentials / off on deployments)
+- New REST endpoints: `GET /api/vision/status` (public status, no secrets) and `POST /api/vision` (server forwards the image and parses a spec)
 - Data: versioned JSON project store with serialized and atomic writes
 - Offline fallback: editor state continues to persist in `localStorage`
 
+Agent quick start (from the repository root, zero dependencies, no server required):
+
+```bash
+S=skills/floorplan-studio/scripts/play.mjs
+node "$S" styles
+node "$S" from-spec --spec photo-spec.json --style cream --out bundle.json --out-plan plan.json
+node "$S" inspect --plan three-bedroom
+node "$S" auto --plan three-bedroom --style cream --out plan.json
+```
+
+`from-spec` takes a traced `spec` (room rectangles in image pixels + `mmPerPx`) and emits an importable `{__plan, snapshot, backdrop}` bundle.
+Open the resulting JSON with "More → Import plan". See `skills/floorplan-studio/SKILL.md` for the spec format and the Agent photo-reading workflow.
+
 The repository uses a pnpm workspace with `apps/*` and `packages/*`. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and extension rules.
+
+## Custom furniture
+
+Declare a piece as a **part program** (JSON) instead of writing three.js:
+
+```js
+FloorplanCore.plugins.registerFurnitureType({
+  type: 'my-stool', name: 'Stool', w: 380, d: 380, color: '#b98f66', cat: 'Custom',
+  parts: {
+    material: '#b98f66',
+    parts: [
+      { name: 'seat', shape: 'cyl', r: 190, h: 42, at: [0, 390, 0] },
+      { name: 'leg',  shape: 'cyl', r: 16, r2: 22, h: 390, at: [0, 0, 0], repeat: { count: 4, radius: 120 } },
+    ],
+  },
+});
+```
+
+It shows up in the drawer immediately, and the 2D glyph, 3D model and export all follow.
+Eight primitives (`box` / `rbox` / `cyl` / `lathe` / `rod` / `blob` / `ring` / `shell`),
+arrays, mirroring, materials and error messages: [`docs/model-dsl.md`](docs/model-dsl.md).
+The "参数化 · 零件程序" group in the library (side table / floor lamp / bookshelf) is three
+editable samples. Use `build3d(f, ctx)` only when the shape must react to the item's real
+width and depth, or needs textures / emissive materials.
 
 ## Customizing the Floor Plan
 

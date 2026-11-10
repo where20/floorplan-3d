@@ -17,6 +17,14 @@ import {
   woodM, screenMat, glowMat, pull, knob, fronts, vasePts, vase, tableLamp, plate,
 } from './view3d/kit.mjs';
 import { getFurnitureType } from './core/plugin.mjs';
+/* 换色色板与 2D 属性面板共用一份，避免两边可选颜色不一致 */
+import { FABRIC_SWATCHES as SWATCHES, sameHex as sameColor } from './render/color.mjs';
+/* 可交互设备表：哪些家具能开、开了该动哪儿 */
+import { deviceOf } from './render/devices.mjs';
+/* 声明式家具：插件注册 { parts: spec } 时由 buildParts 生成，不必写 three 代码 */
+import { buildParts, isPartsSpec } from './view3d/parts.mjs';
+/* 模型导出：OBJ / STL 的序列化是纯函数（可单测），这里只负责收集网格 */
+import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from './core/mesh-export.mjs';
 
 /* 插件 build3d(f, ctx) 拿到 ctx.kit —— 几何/材质工具子集放在文件下方（M 之后），
  * 因为它需要顶层常量 M（mm → m）。在 buildFurniture() 被调用时它们都已就绪。 */
@@ -55,9 +63,13 @@ const ui = new Proxy({}, {
   get(_, k){ return k === 'sel' ? bridge.selection : undefined; },
 });
 const OX = 6000, OY = 5300, H = 2.8, FOV = 45;       // 户型中心放在世界原点，层高 2.8 m
+/* 点击 / 拖动的分界（px）。触屏手指抖动大，阈值放宽到 14px。
+ * 这个常量曾经在重构时丢失，两处引用都成了 ReferenceError ——
+ * 结果 3D 里点家具选不中、点门开不了，整个场景变成"只能看不能碰"。 */
+const TAP = COARSE ? 14 : 6;
 const wx = x => (x - OX) / 1000, wz = y => (y - OY) / 1000, M = v => v / 1000;
 const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
-const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit'};
+const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit', mood:'noon', cine:false};
 
 /* 暴露给插件 build3d(f, ctx) 的工具子集。放在 M 声明之后以保证：插件只在
  * buildFurniture() 被调用时才执行（届时所有顶层常量已初始化）。 */
@@ -73,10 +85,46 @@ const kitExports = {
 let inited = false, active = false, raf = 0, anim = null, fly = null;
 /* WebGL 初始化失败时记住原因：让 exit() 能安全短路，也让外部能判断为什么没有 3D */
 let failed = null;
-let renderer, labelRenderer, scene, camera, orbit, walkCtl, hemi, sun, ground, glassMat, wallMat, capMat, frameMat;
+let renderer, labelRenderer, scene, camera, orbit, walkCtl, hemi, sun, fill, ground, glassMat, wallMat, capMat, ceilMat, frameMat;
 let archFloor, archUp, furnG, labelG, lampG, colliders = [], selKey = null, selHelper = null;
 let sigArch = '', sigFurn = '', sigLabels = '', grow = 1, furnGrow = 1;
 const doors = [], keys = {};
+
+/* ======================= 背景 / 地面贴图 =======================
+ * 纯色背景 + 一块同色大地面，是「沙盒」和「效果图」最大的区别：
+ * 没有地平线、没有远近、没有空气感。这里用两张 canvas 贴图解决：
+ *   · 天空：竖向渐变（上深下浅），昼夜各一套
+ *   · 地面：径向渐变，接近户型处亮、远处压暗，模拟影棚地台
+ * 都是程序生成，零依赖、零加载。 */
+const skyCache = new Map();
+function skyTex(top, bottom){
+  const key = `${top}|${bottom}`;
+  if (skyCache.has(key)) return skyCache.get(key);
+  const cv = document.createElement('canvas'); cv.width = 4; cv.height = 256;
+  const g = cv.getContext('2d'), lg = g.createLinearGradient(0, 0, 0, 256);
+  lg.addColorStop(0, top); lg.addColorStop(.62, bottom); lg.addColorStop(1, bottom);
+  g.fillStyle = lg; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  skyCache.set(key, t);
+  return t;
+}
+let groundTexture = null;
+function groundTex(){
+  if (groundTexture) return groundTexture;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  const g = cv.getContext('2d'), rg = g.createRadialGradient(256, 256, 20, 256, 256, 258);
+  /* 渐变收在中间三分之一：地面贴图铺满 160 m，若按整幅算，户型所在的 20 m 内几乎看不出明暗，
+   * 永远是一块均匀的白。收窄之后户型像落在一个亮着的地台上。 */
+  rg.addColorStop(0, '#fefcf8'); rg.addColorStop(.17, '#f7f2e9'); rg.addColorStop(.32, '#eae3d7'); rg.addColorStop(1, '#d8cfc0');
+  g.fillStyle = rg; g.fillRect(0, 0, 512, 512);
+  /* 极轻的噪点，避免大面积渐变在 8 位色深下出现色带 */
+  for (let i = 0; i < 5000; i++){
+    g.fillStyle = `rgba(120,105,88,${Math.random() * .035})`;
+    g.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return groundTexture = t;
+}
 
 /* ======================= 初始化 ======================= */
 function init(){
@@ -98,7 +146,7 @@ function init(){
   host.prepend(renderer.domElement);
   labelRenderer = new CSS2DRenderer();
   labelRenderer.setSize(SW(), SH());
-  Object.assign(labelRenderer.domElement.style, {position:'absolute', inset:'0', pointerEvents:'none'});
+  Object.assign(labelRenderer.domElement.style, {position:'absolute', inset:'0', pointerEvents:'none', zIndex:1});
   host.appendChild(labelRenderer.domElement);
 
   scene = new THREE.Scene();
@@ -109,18 +157,26 @@ function init(){
   walkCtl.addEventListener('lock', () => { $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'block'; });
   walkCtl.addEventListener('unlock', () => { if (opt.mode === 'walk'){ $('#walkOverlay').style.display = 'flex'; $('#cross').style.display = 'none'; } });
 
-  hemi = new THREE.HemisphereLight(0xfff8ee, 0xb9a88f, 1.1);
+  hemi = new THREE.HemisphereLight(0xfff8ee, 0xcac1b4, 1.1);
   sun = new THREE.DirectionalLight(0xfff1dd, 2.6);
   sun.castShadow = true; sun.shadow.mapSize.setScalar(COARSE ? 2048 : 4096);   // 平板 GPU 用小一点的阴影贴图
   Object.assign(sun.shadow.camera, {left:-11, right:11, top:11, bottom:-11, near:1, far:60});
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
-  ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({color:0xf2eee7, roughness:1}));
+  /* 补光：只有主光时墙背面是死黑，暗部没有层次。反向一盏弱冷光，
+   * 不投影、不改亮度总量，只把阴影里的细节提回来 —— 画面立刻从「白模」变「效果图」。 */
+  fill = new THREE.DirectionalLight(0xd9e4f2, .5); fill.position.set(-9, 7, -13);
+  ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({color:0xf2eee7, roughness:1, map:groundTex()}));
   ground.rotation.x = -Math.PI/2; ground.position.y = -0.015; ground.receiveShadow = true;
-  scene.add(hemi, sun, sun.target, ground);
+  scene.add(hemi, sun, sun.target, fill, ground);
+  scene.fog = new THREE.Fog(0xe9e3d8, 26, 96);
 
   const pm = new THREE.PMREMGenerator(renderer); setEnvMap(pm.fromScene(new RoomEnvironment(), .04).texture); pm.dispose();
   glassMat = new THREE.MeshPhysicalMaterial({color:0xcfe6ef, roughness:.05, transparent:true, opacity:.28, depthWrite:false, side:THREE.DoubleSide});
   wallMat = mat('#f4f1eb', {roughness:.92}); capMat = mat('#34312d', {roughness:.9}); frameMat = mat('#5d6166', {roughness:.5, metalness:.4});
+  /* 天花法线朝下、只做单面渲染：从上方俯视时不可见（不挡家具），
+   * 室内仰视时才出现。曾经在这里加了 DoubleSide「以防万一」，
+   * 结果全屋视角下天花板变成一整块白板，47 件家具全被盖住。 */
+  ceilMat = mat('#f6f3ed', {roughness:1, emissive:'#efe9dd', emissiveIntensity:CEIL_GLOW});
 
   archFloor = new THREE.Group(); archUp = new THREE.Group(); furnG = new THREE.Group(); labelG = new THREE.Group(); lampG = new THREE.Group();
   scene.add(archFloor, archUp, furnG, labelG, lampG);
@@ -175,6 +231,14 @@ function init(){
     else if (h?.room) select({kind:'room', id:h.room});
     else select(null);
   });
+  /* 双击设备 = 开 / 关。单击仍然是选中（要移动它），双击是「使用」它，
+   * 两个动作分开，就不会出现「想挪一下电视结果开机了」。 */
+  cv.addEventListener('dblclick', e => {
+    if (!active || anim || opt.mode !== 'orbit') return;
+    const h = pick(e);
+    if (h?.fid) setDevice(h.fid);
+  });
+
   new ResizeObserver(() => {
     renderer.setSize(SW(), SH()); labelRenderer.setSize(SW(), SH());
     camera.aspect = SW()/SH(); camera.updateProjectionMatrix();
@@ -203,6 +267,10 @@ function buildFurniture(f){
     if (!obj?.userData) obj.userData = {};
     return finalizeFurniture(obj, f);
   }
+  /* 声明式零件程序（{ parts: spec }）—— 与 build3d 同级，二选一 */
+  if (isPartsSpec(plugin?.parts)){
+    return finalizeFurniture(buildParts(plugin.parts, { name: plugin.type }), f);
+  }
   return finalizeFurniture(buildFurnitureBuiltin(f), f);
 }
 
@@ -211,8 +279,38 @@ function finalizeFurniture(g, f){
   g.position.set(wx(f.cx), 0, wz(f.cy));
   g.rotation.y = -f.rot * Math.PI/180;       // 平面顺时针旋转 → 绕 Y 轴负向
   g.userData.fid = f.id;
+  /* 导出 / 拾取时靠它认家具类型：网格自己没有名字，直接遍历只能得到一堆 mesh */
+  g.userData.type = f.type;
+  g.name = f.type;
+  prepareActors(g);
   return g;
 }
+
+/* 可交互部件的预处理：
+ *   ① 材质从 mat() 缓存里摘出来 —— 缓存是全局共享的，不 clone 的话
+ *      「开客厅那盏落地灯」会把全屋同款灯一起点亮。
+ *   ② 记下初始状态（自发光、透明度、旋转），关灯时按这个还原。
+ * 只有带 userData.actor 的节点会被处理，其余家具零开销。 */
+function prepareActors(g){
+  const swap = new Map();
+  g.traverse(o => {
+    if (!o.isMesh || !o.userData.actor || !o.material || Array.isArray(o.material)) return;
+    let m = swap.get(o.material);
+    if (!m){ m = o.material.clone(); swap.set(o.material, m); }
+    o.material = m;
+    o.userData.base = {
+      emissive: m.emissive ? m.emissive.getHex() : 0,
+      emissiveIntensity: m.emissiveIntensity ?? 0,
+      opacity: m.opacity ?? 1,
+      visible: o.visible,
+      rotX: o.rotation.x, rotY: o.rotation.y, rotZ: o.rotation.z,
+    };
+  });
+}
+
+/* 可交互部件标记：设备开关只改带 userData.actor 的节点，不动整件家具。
+ * kind 与 render/devices.mjs 的 DEVICES[type].kind 对应。 */
+const actor = (o, kind) => { if (o) o.userData.actor = kind; return o; };
 
 function buildFurnitureBuiltin(f){
   const g = new THREE.Group(), w = M(f.w), d = M(f.d), c = f.color || '#ddd', bz = -d/2, R = rng(Math.round(f.w*7 + f.d*13 + f.cx + f.cy));
@@ -453,6 +551,11 @@ function buildFurnitureBuiltin(f){
         for (let k = 0; k < 5; k++){ const a = k*Math.PI*2/5; g.add(rot(box(.07, .014, .012, '#1c1c1c', x + Math.cos(a)*.1, .874, z + Math.sin(a)*.1), 0, -a)); }
         g.add(cyl(.02, .022, .018, '#222', x, .874, d/2 - .04, 20));
       });
+      /* 火焰：每个灶眼一圈半透明锥体，默认不可见，点火时打开 */
+      (w/d > 1.4 ? [[-w/4, 0], [w/4, 0]] : [[-w/4,-d/4],[w/4,-d/4],[-w/4,d/4],[w/4,d/4]]).forEach(([x, z]) => {
+        const fl = new THREE.Mesh(new THREE.ConeGeometry(.055, .12, 10, 1, true), mat('#5ec8ff', {transparent:true, opacity:.55, emissive:'#2f9bff', emissiveIntensity:1.6, depthWrite:false}));
+        fl.position.set(x, .94, z); fl.visible = false; actor(fl, 'flame'); g.add(fl);
+      });
       g.add(rbox(w, .06, .5, sm, 0, 1.55, bz + .25, .01), box(.3, .72, .26, sm, 0, 1.61, bz + .13));
       g.add(rot(box(w - .02, .3, .008, mat('#15181b', {roughness:.05, metalness:.5}), 0, 1.58, bz + .38), -.9), box(.16, .012, .003, mat('#101214', {emissive:'#6fd0ff', emissiveIntensity:.6}), 0, 1.575, bz + .502));
       break;
@@ -464,18 +567,24 @@ function buildFurnitureBuiltin(f){
       const fx = two ? 0 : w*.3, cm = chrome();
       g.add(cyl(.025, .028, .03, cm, fx, .87, bz + .06, 20), tube([[fx, .9, bz + .06], [fx, 1.12, bz + .06], [fx, 1.17, bz + .1], [fx, 1.14, bz + .18], [fx, 1.08, bz + .2]], .012, cm));
       g.add(rot(box(.012, .012, .09, cm, fx + .035, .98, bz + .09), -.3));
+      /* 水流从出水口（≈1.06）落到盆底（≈0.875）：长度和高度必须按这个区间给，
+       * 给 .3 会从台面下方穿出来，看着像水管漏水。 */
+      const stream = cyl(.014, .018, .185, mat('#cdeafd', {transparent:true, opacity:.8, roughness:.05, metalness:.1, depthWrite:false}), fx, .968, bz + .2, 14);
+      stream.visible = false; g.add(actor(stream, 'water'));
       break;
     }
     case 'fridge': {
       const fm = mat(c, {metalness:.45, roughness:.28}), h = 1.8, fz = d/2 - .05;
       g.add(box(w - .02, .06, d - .06, '#2a2c2e', 0, 0, -.03), rbox(w, h - .06, d - .05, fm, 0, .06, -.025, .02), box(w - .01, h - .07, .003, '#2a2c2e', 0, .065, fz + .0015));
       if (w > .85){
-        [-1, 1].forEach(s => { g.add(rbox(w/2 - .004, h - .08, .04, fm, s*w/4, .07, fz + .023, .012)); pull(g, .8, true, s*.035, 1.05, fz + .043); });
-        g.add(box(.1, .14, .003, screenMat('#2a6f8f'), -w/4, 1.25, fz + .044));
+        [-1, 1].forEach(s => { g.add(actor(rbox(w/2 - .004, h - .08, .04, fm, s*w/4, .07, fz + .023, .012), 'door')); pull(g, .8, true, s*.035, 1.05, fz + .043); });
+        g.add(box(.1, .14, .003, screenMat('#2a6f8f'), -w/4, 1.25, fz + .044),
+              actor(box(w - .12, .02, .012, glowMat('#f2f8ff', '#d8ecff', 0), 0, 1.62, fz - .06), 'inner'));
       } else {
-        g.add(rbox(w - .006, 1.06, .04, fm, 0, .72, fz + .023, .012), rbox(w - .006, .64, .04, fm, 0, .07, fz + .023, .012));
+        g.add(actor(rbox(w - .006, 1.06, .04, fm, 0, .72, fz + .023, .012), 'door'), actor(rbox(w - .006, .64, .04, fm, 0, .07, fz + .023, .012), 'door'));
         pull(g, .5, true, -w/2 + .06, 1.05, fz + .043); pull(g, w*.5, false, 0, .64, fz + .043);
-        g.add(box(.08, .1, .003, screenMat('#2a6f8f'), w*.22, 1.4, fz + .044));
+        g.add(box(.08, .1, .003, screenMat('#2a6f8f'), w*.22, 1.4, fz + .044),
+              actor(box(w - .12, .02, .012, glowMat('#f2f8ff', '#d8ecff', 0), 0, 1.62, fz - .06), 'inner'));
       }
       break;
     }
@@ -530,9 +639,13 @@ function buildFurnitureBuiltin(f){
       const bm = mat(c, {roughness:.35}), R0 = Math.min(w, d)*.25, fz = d/2 - .02;
       g.add(box(w - .02, .04, d - .04, '#8f969b', 0, 0, -.02), rbox(w, .81, d - .02, bm, 0, .04, -.01, .025));
       g.add(box(w - .04, .1, .006, lighter(c, .3), 0, .72, fz + .003), rbox(.18, .07, .01, bm, -w/2 + .12, .735, fz + .006, .004));
-      g.add(box(.12, .035, .003, screenMat('#1f6f6a'), w*.14, .745, fz + .007));
+      g.add(actor(box(.12, .035, .003, screenMat('#1f6f6a'), w*.14, .745, fz + .007), 'panel'));
       const kn = cyl(.03, .03, .02, chrome(), -w*.02, .75, fz + .016, 28); kn.rotation.x = Math.PI/2; g.add(kn);
-      const dr = new THREE.Mesh(new THREE.CircleGeometry(R0, 40), mat('#1b1f22', {roughness:.6})); dr.position.set(0, .4, fz + .004); g.add(dr);
+      const dr = new THREE.Mesh(new THREE.CircleGeometry(R0, 40), mat('#1b1f22', {roughness:.6})); dr.position.set(0, .4, fz + .004); g.add(actor(dr, 'drum'));
+      // 滚筒里的衣物：跟着 drum 一起转，开机才看得见是"在洗东西"
+      const load = new THREE.Group(); load.position.set(0, .4, fz + .006);
+      [[0, 0, '#d8d2c6'], [R0*.4, .3, '#b9c6d1'], [-R0*.35, -.25, '#cfc0b4']].forEach(([x, y, cc]) => load.add(blob(R0*.22, R0*.18, .02, fabric(cc), x, y, 0, 14)));
+      dr.add(load);
       const rg = new THREE.Mesh(new THREE.TorusGeometry(R0 + .02, .022, 14, 48), mat('#c7cfd5', {metalness:.7, roughness:.25})); rg.position.set(0, .4, fz + .016); sh(rg); g.add(rg);
       const Rs = R0*1.42, cap = new THREE.Mesh(new THREE.SphereGeometry(Rs, 32, 12, 0, Math.PI*2, 0, .78), mat(f.type === 'dryer' ? '#4a4038' : '#26343d', {roughness:.04, metalness:.2, transparent:true, opacity:.8}));
       cap.rotation.x = Math.PI/2; cap.position.set(0, .4, fz + .012 - Rs*Math.cos(.78)); g.add(cap);
@@ -569,7 +682,8 @@ function buildFurnitureBuiltin(f){
     case 'floorlamp': {
       const r = Math.min(w, d)/2, lm = mat(c, {roughness:.35, metalness:.5});
       g.add(lathe([[0, 0], [r*.55, 0], [r*.58, .012], [r*.5, .03], [.02, .035]], lm, 0, 0, 0, 40), rod([0, .03, 0], [0, 1.36, 0], .011, lm));
-      g.add(lathe([[r*.85, 0], [r*.55, .36]], glowMat('#f6ecd9', '#ffdca0', .45), 0, 1.22, 0, 48), blob(.035, .035, .035, glowMat('#fff', '#ffe2b0', 1.2), 0, 1.36, 0, 12));
+      g.add(actor(lathe([[r*.85, 0], [r*.55, .36]], glowMat('#f6ecd9', '#ffdca0', .45), 0, 1.22, 0, 48), 'lamp'),
+            actor(blob(.035, .035, .035, glowMat('#fff', '#ffe2b0', 1.2), 0, 1.36, 0, 12), 'lamp'));
       g.add(ring(r*.85, .004, lm, 0, 1.22, 0), ring(r*.55, .004, lm, 0, 1.58, 0));
       break;
     }
@@ -603,15 +717,17 @@ function buildFurnitureBuiltin(f){
     case 'tv': {
       const th = w*.5625, yb = 1.2 - th/2, z = bz + .03;
       g.add(rbox(w*.6, th*.6, .03, '#222', 0, yb + th*.2, bz + .015, .01));
-      g.add(rbox(w, th, .025, mat('#18181a', {roughness:.4, metalness:.3}), 0, yb, z + .01, .004), box(w - .016, th - .022, .002, screenMat('#1f2b3a'), 0, yb + .014, z + .0235), box(.04, .006, .002, '#8a8a8e', 0, yb + .004, z + .0235));
+      const screen = actor(box(w - .016, th - .022, .002, screenMat('#1f2b3a'), 0, yb + .014, z + .0235), 'screen');
+      screen.userData.screenW = w - .016; screen.userData.screenH = th - .022;
+      g.add(rbox(w, th, .025, mat('#18181a', {roughness:.4, metalness:.3}), 0, yb, z + .01, .004), screen, box(.04, .006, .002, '#8a8a8e', 0, yb + .004, z + .0235));
       break;
     }
     case 'aircon': {
       const am = mat(c, {roughness:.3}), h = 1.8, fz = d/2 - .005;
       g.add(rbox(w, .06, d, '#cfd3d6', 0, 0, 0, .015), rbox(w - .01, h - .06, d - .01, am, 0, .06, 0, .06));
       g.add(rbox(w - .06, 1.0, .01, mat(lighter(c, .4), {roughness:.12}), 0, .22, fz, .005), box(w - .1, .42, .01, '#3d4145', 0, 1.28, fz));
-      for (let i = 0; i < 8; i++) g.add(rot(box(w - .11, .012, .03, '#e4e7ea', 0, 1.3 + i*.05, fz + .008), -.35));
-      g.add(box(.1, .035, .003, mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.7}), 0, 1.12, fz + .006));
+      for (let i = 0; i < 8; i++) g.add(actor(rot(box(w - .11, .012, .03, '#e4e7ea', 0, 1.3 + i*.05, fz + .008), -.35), 'flap'));
+      g.add(actor(box(.1, .035, .003, mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.7}), 0, 1.12, fz + .006), 'panel'));
       for (let i = 0; i < 8; i++) g.add(box(w - .12, .005, .004, '#b9bfc4', 0, .09 + i*.015, fz + .002));
       break;
     }
@@ -620,15 +736,15 @@ function buildFurnitureBuiltin(f){
       s.moveTo(0, .02); s.lineTo(0, h); s.lineTo(d*.75, h); s.quadraticCurveTo(d, h, d, h*.55); s.quadraticCurveTo(d, 0, d*.55, 0); s.lineTo(.02, 0); s.lineTo(0, .02);
       const geo = new THREE.ExtrudeGeometry(s, {depth:w - .02, bevelEnabled:true, bevelThickness:.01, bevelSize:.006, bevelSegments:3, curveSegments:16});
       geo.rotateY(-Math.PI/2); geo.translate((w - .02)/2, 2.2, bz); g.add(mesh(geo, am));
-      g.add(box(w - .12, .004, .07, '#3a3d40', 0, 2.19, bz + d*.55), rot(box(w - .12, .008, .06, am, 0, 2.18, bz + d*.72), .35));
-      g.add(box(.06, .018, .002, mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.7}), w*.3, 2.2 + h*.5, bz + d + .007));
+      g.add(box(w - .12, .004, .07, '#3a3d40', 0, 2.19, bz + d*.55), actor(rot(box(w - .12, .008, .06, am, 0, 2.18, bz + d*.72), .35), 'flap'));
+      g.add(actor(box(.06, .018, .002, mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.7}), w*.3, 2.2 + h*.5, bz + d + .007), 'panel'));
       for (let i = 0; i < 6; i++) g.add(box(w - .12, .003, .008, '#d5d9dc', 0, 2.2 + h + .006, bz + .03 + i*.022));
       break;
     }
     case 'dishwasher': {
       const dm = mat(c, {metalness:.55, roughness:.28}), fz = d/2 - .02;
       g.add(box(w - .01, .08, d - .07, '#3a3834', 0, 0, -.035), box(w - .005, .76, d - .03, '#8b9095', 0, .08, -.015));
-      g.add(rbox(w - .006, .7, .02, dm, 0, .085, fz, .004), box(w - .006, .055, .02, '#26282a', 0, .785, fz));
+      g.add(actor(rbox(w - .006, .7, .02, dm, 0, .085, fz, .004), 'door'), box(w - .006, .055, .02, '#26282a', 0, .785, fz));
       for (let i = 0; i < 4; i++) g.add(box(.012, .006, .002, mat('#101214', {emissive:i ? '#6fd0ff' : '#7fe08a', emissiveIntensity:.8}), w*.1 + i*.03, .81, fz + .011));
       pull(g, w*.6, false, 0, .74, fz + .01);
       break;
@@ -649,7 +765,7 @@ function buildFurnitureBuiltin(f){
       g.add(rbox(w, h, d, pm, 0, 0, 0, Math.min(w, d)*.2), rbox(w - .05, .006, d - .05, '#8d959b', 0, h - .002, 0, .02));
       for (let i = 0; i < 7; i++) g.add(box(w - .07, .004, .006, '#6f777d', 0, h + .002, -d/2 + .05 + i*(d - .1)/6));
       g.add(rbox(w - .06, .42, .006, fabric('#c8ccd0'), 0, .06, d/2 - .001, .01));
-      const rg = new THREE.Mesh(new THREE.TorusGeometry(.03, .004, 8, 32), mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.8})); rg.position.set(0, .6, d/2 + .002); g.add(rg);
+      const rg = new THREE.Mesh(new THREE.TorusGeometry(.03, .004, 8, 32), mat('#101214', {emissive:'#4fb3a5', emissiveIntensity:.8})); rg.position.set(0, .6, d/2 + .002); g.add(actor(rg, 'panel'));
       break;
     }
     case 'officechair': {
@@ -708,7 +824,7 @@ function wallBox([x0, y0, x1, y1], yb, yt, m){
   const ln = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry), edgeMat); ln.position.copy(o.position); ln.userData.walkOnly = true; ln.visible = opt.mode === 'walk'; archUp.add(ln);
   if (yb <= .001){
     const p = o.geometry.parameters, sh = Math.min(.12, yt), sk = new THREE.Mesh(new THREE.BoxGeometry(p.width + .02, sh, p.depth + .02), skirtMat);
-    sk.position.set(o.position.x, sh/2, o.position.z); sk.userData.walkOnly = true; sk.visible = opt.mode === 'walk'; archUp.add(sk);
+    sk.position.set(o.position.x, sh/2, o.position.z); sk.userData.walkOnly = true; sk.userData.skirt = true; sk.visible = opt.mode === 'walk'; archUp.add(sk);
   }
 }
 const edgeMat = new THREE.LineBasicMaterial({color:0x6f675b}), skirtMat = new THREE.MeshStandardMaterial({color:'#8b7f6e', roughness:.6});
@@ -726,12 +842,17 @@ function buildArch(){
     fl.receiveShadow = true; fl.userData.room = r.id;
     if (bay){ fl.castShadow = true; archUp.add(fl); } else archFloor.add(fl);
     // 天花：法线朝下，只在室内仰视时可见
+    /* 朝下的面拿不到主光，只被半球光的 groundColor 照亮 —— 用默认白材质会被染成
+     * 明显的土褐色，人眼视角下像一块脏顶。这里给一点自发光补偿多次反射，
+     * 颜色按「白墙被漫反射照亮」的观感取，不追求物理正确。 */
     const cg = new THREE.ShapeGeometry(shapeOf(r.poly, true)); cg.rotateX(Math.PI/2);
-    const ceil = new THREE.Mesh(cg, mat('#fbfaf7', {roughness:1})); ceil.position.y = H; ceil.visible = top >= H; archUp.add(ceil);
+    const ceil = new THREE.Mesh(cg, ceilMat); ceil.position.y = H; ceil.visible = top >= H; archUp.add(ceil);
     if (r.at){
       const lamp = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .02, 32), new THREE.MeshStandardMaterial({color:'#fff', emissive:'#fff2d6', emissiveIntensity:.3}));
       lamp.position.set(wx(r.at[0]), H - .012, wz(r.at[1])); lamp.visible = top >= H; lampG.add(lamp);
-      const pl = new THREE.PointLight(0xffd9a8, 0, 7, 1.6); pl.position.set(wx(r.at[0]), H - .25, wz(r.at[1])); lampG.add(pl);
+      /* 灯位离顶 0.75m，不放 0.25m：点光的照度按距离平方衰减，
+       * 贴着天花板会把顶照爆、地面反而一片平，夜景就没有层次。 */
+      const pl = new THREE.PointLight(0xffd9a8, 0, 7.5, 1.6); pl.position.set(wx(r.at[0]), H - .75, wz(r.at[1])); lampG.add(pl);
     }
   });
   [...DOORS, ...SLIDES].forEach(d => { const [x0, y0, x1, y1] = d.rect; const s = box(M(x1-x0), .012, M(y1-y0), mat('#d8d0c0', {roughness:.3}), wx((x0+x1)/2), 0, wz((y0+y1)/2)); s.castShadow = false; archFloor.add(s); });
@@ -782,6 +903,7 @@ function buildFurn(){
   clearGroup(furnG);
   state.furniture.forEach(f => furnG.add(buildFurniture(f)));
   furnG.visible = opt.furn; selKey = null; applyGrow();
+  restoreDevices();                     // 改尺寸 / 撤销后，开着的灯和机器要重新点亮
 }
 
 function buildLabels(){
@@ -811,7 +933,10 @@ function sync(force){
 }
 
 // CSS2DRenderer 只看标签自身的 visible，不继承父级，所以逐个设置
-function showLabels(v){ labelG.visible = v; labelG.children.forEach(o => o.visible = v); }
+/* 沉浸出片期间任何一次 showLabels(true) 都不生效。
+ * 进入 3D 的动画末尾会再调一次 showLabels(opt.labels)，它可能在用户已经按下
+ * 「出片」之后才跑完 —— 只认 opt.cine 就不会把房间标签漏回画面里。 */
+function showLabels(v){ const on = !!v && !opt.cine; labelG.visible = on; labelG.children.forEach(o => o.visible = on); }
 function applyGrow(){
   if (!inited) return;
   archUp.scale.y = Math.max(grow, .001);
@@ -819,20 +944,70 @@ function applyGrow(){
   lampG.visible = grow > .99;
 }
 
-/* ======================= 日照 / 夜景 ======================= */
+/* ======================= 日照 / 夜景 =======================
+ * 四档氛围：晨 / 午 / 黄昏 / 夜。每档不只改太阳高度角，
+ * 连天空渐变、雾色、地面亮度、补光强度、曝光一起换 —— 单一变量调不出「氛围」。
+ * 「更多 → 夜景 / 日照滑块」仍可用，改动后自动退出预设高亮。 */
+/* 天花自发光基准值：朝下的面换不到光，靠这点自发光冒充「多次反射」。
+ * 夜景必须压下去，否则夜里天花板照样发白，全屋像白天开灯。 */
+const CEIL_GLOW = .42;
+/* 每档光线的「灯具开启强度」与天花自发光。夜景曾经用 4.2 + 天花 .42，
+ * 实测室内和正午只差 6%，开灯几乎没有对比 —— 这就是那两个数被拆出来的原因。 */
+const MOODS = {
+  dawn: {name:'晨', en:'Dawn', hour:7.4, night:false, sky:['#dcd3c6','#f8f2e7'], fog:'#eee7db', exp:1.0, fill:.55, ground:0xfbf7f0,
+         hemi:'#f3e4d1', hemiG:'#c8c0b2', hemiI:.94, ceil:.38, lamp:.6},
+  noon: {name:'午', en:'Noon', hour:12.6, night:false, sky:['#e4eaee','#fbf8f1'], fog:'#f1ece2', exp:.97, fill:.5, ground:0xffffff,
+         hemi:'#fff8ee', hemiG:'#cac1b4', hemiI:.98, ceil:CEIL_GLOW, lamp:0},
+  dusk: {name:'黄昏', en:'Dusk', hour:17.6, night:false, sky:['#dda87a','#fbe2c2'], fog:'#f0d5b6', exp:1.05, fill:.34, ground:0xfaf0e2,
+         hemi:'#ffd2a3', hemiG:'#b9a48f', hemiI:.92, ceil:.34, lamp:1.1},
+  night:{name:'夜', en:'Night', hour:20.6, night:true, sky:['#0e1521','#2b3546'], fog:'#1b2230', exp:1.0, fill:.06, ground:0x333b4d,
+         hemi:'#7d93c0', hemiG:'#2f3542', hemiI:.1, ceil:.05, lamp:1.25},
+};
 function applyLight(){
   const t = (opt.hour - 6) / 12, az = Math.PI * (.15 + t*.7), el = Math.sin(Math.PI*t) * 1.05 + .15, warm = 1 - Math.sin(Math.PI*t);
   sun.position.set(Math.cos(az)*18, Math.sin(el)*20 + 3, -Math.sin(az)*10 + 8); sun.target.position.set(0, 0, 0);
   sun.color.setHSL(.09, .5 + warm*.4, .92 - warm*.12);
   sun.intensity = opt.night ? .05 : 1.4 + Math.sin(Math.PI*t)*1.6;
-  hemi.intensity = opt.night ? .12 : 1.1;
-  scene.background = new THREE.Color(opt.night ? 0x1c2130 : 0xf7f4ee);
-  ground.material.color.set(opt.night ? 0x2a2e38 : 0xf2eee7);
-  lampG.children.forEach(o => { if (o.isPointLight) o.intensity = opt.night ? 6 : 0; else o.material.emissiveIntensity = opt.night ? 2 : .3; });
-  renderer.toneMappingExposure = opt.night ? 1.25 : 1.05;
+
+  const m = MOODS[opt.mood] || MOODS.noon;
+  /* 室内墙面接不到直射光，全靠半球光。只调太阳颜色的话，黄昏和正午的墙一个样，
+   * 所谓「氛围」就出不来 —— 所以 hemi 的天地两色也按档位换。 */
+  hemi.color.set(m.hemi); hemi.groundColor.set(m.hemiG);
+  hemi.intensity = m.hemiI;
+  scene.background = skyTex(m.sky[0], m.sky[1]);
+  if (scene.fog) scene.fog.color.set(m.fog);
+  if (fill) fill.intensity = m.fill * (opt.night ? .35 : 1);
+  ground.material.color.setHex(opt.night ? 0x333b4d : 0xffffff);
+
+  lampG.children.forEach(o => {
+    if (o.isPointLight) o.intensity = m.lamp ?? 0;
+    else o.material.emissiveIntensity = (m.lamp ?? 0) > .2 ? 2.2 : .3;
+  });
+  /* 天花自发光跟着档位走：白天靠它冒充反射，夜里必须收起来，
+   * 否则「夜」只是把窗外的天染蓝，屋里照样一片白。 */
+  if (ceilMat) ceilMat.emissiveIntensity = m.ceil ?? CEIL_GLOW;
+  renderer.toneMappingExposure = m.exp ?? (opt.night ? 1.2 : 1.05);
   setEnvIntensity(opt.night ? .15 : 1);
-  const h = Math.floor(opt.hour), m = Math.round((opt.hour - h)*60);
-  $('#sunT').textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+  const h = Math.floor(opt.hour), mi = Math.round((opt.hour - h)*60);
+  $('#sunT').textContent = `${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')}`;
+  syncMoodBtns();
+}
+function setMood(id){
+  const m = MOODS[id]; if (!m) return;
+  opt.mood = id; opt.hour = m.hour; opt.night = m.night;
+  const slider = $('#sun'); if (slider) slider.value = String(m.hour);
+  const nightBtn = document.querySelector('#toggles3d [data-t="night"]');
+  if (nightBtn) nightBtn.classList.toggle('on', m.night);
+  applyLight();
+  if (opt.cine) updateCineMeta();
+}
+/* 滑块拖到预设附近才高亮，避免「手调了还假装是黄昏」 */
+function syncMoodBtns(){
+  document.querySelectorAll('#moodSet .btn').forEach(b => {
+    const m = MOODS[b.dataset.mood];
+    const hit = m && Math.abs(m.hour - opt.hour) < .3 && m.night === opt.night;
+    b.classList.toggle('on', !!hit);
+  });
 }
 
 /* ======================= 相机位姿 / 动画 ======================= */
@@ -850,7 +1025,16 @@ function isoFrom(P){
   const d = THREE.MathUtils.clamp(P.p.y, 5, 30), dir = new THREE.Vector3(.3, .82, .49).normalize();
   return pose(P.t.clone(), P.t.clone().addScaledVector(dir, d));
 }
-const isoWhole = () => pose(new THREE.Vector3(0, 0, 0), new THREE.Vector3(5.5, 15.5, 10));
+/* 全屋斜视的相机距离：按当前 FOV 和视口比例算，保证户型刚好装满画面。
+ * 写死距离的后果是——同一个「全屋」在窄画布里塞不下、在全屏出片里又缩成一小块。 */
+function isoDistance(){
+  const span = 15.4;                                   // 户型对角线量级（m），含墙体投影
+  const tanV = Math.tan(camera.fov/2 * Math.PI/180), aspect = SW()/Math.max(1, SH());
+  const d = span * .58 / Math.max(.18, Math.min(tanV, tanV*aspect));
+  return THREE.MathUtils.clamp(d, 12, 34);
+}
+const isoWhole = () => pose(new THREE.Vector3(0, .9, 0), new THREE.Vector3(0, .9, 0).addScaledVector(
+  new THREE.Vector3(.3, .82, .49).normalize(), isoDistance()));
 const topWhole = () => pose(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 19, 1e-4));
 const curPose = () => pose(orbit.target.clone(), camera.position.clone());
 // 以目标点为中心做球坐标插值：镜头沿弧线倾斜环绕，而不是直线穿越
@@ -864,7 +1048,7 @@ function camTween(A, B, e){
 function setPose(P){ camera.position.copy(P.p); orbit.target.copy(P.t); camera.lookAt(P.t); }
 function animate(dur, fn){ return new Promise(res => { anim = {t0:performance.now(), dur, fn, res}; }); }
 const wait = ms => new Promise(r => setTimeout(r, ms));
-function flyTo(B, dur = 900){ fly = {t0:performance.now(), dur, A:curPose(), B}; }
+function flyTo(B, dur = 900, fov = null){ fly = {t0:performance.now(), dur, A:curPose(), B, fov0:camera.fov, fov1:fov}; }
 function flyToRoom(id){
   const r = planGeometry().ROOMS.find(r => r.id === id), xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
   const t = new THREE.Vector3(wx((Math.min(...xs)+Math.max(...xs))/2), .6, wz((Math.min(...ys)+Math.max(...ys))/2));
@@ -879,6 +1063,8 @@ async function enter(){
   init(); active = true;
   renderer.setSize(SW(), SH()); labelRenderer.setSize(SW(), SH()); camera.aspect = SW()/SH(); camera.updateProjectionMatrix();
   sync(true);
+  bindSceneBar();                       // 户型可能换了，机位按钮跟着重建
+  syncShotBtns();
   opt.mode = 'orbit'; orbit.enabled = false; showLabels(false);
   const A = planPose(), B = isoFrom(A);
   grow = 0; furnGrow = 0; applyGrow(); setPose(A);
@@ -899,6 +1085,7 @@ async function exit(){
   /* 从未成功初始化就退出：orbit / camera 都不存在，直接返回。
    * 否则会在 undefined 上赋值，抛 TypeError 把调用方的状态机一起带崩。 */
   if (!inited) { active = false; stage.classList.remove('is3d', 'animating'); return; }
+  if (opt.cine) cinema(false);            // 沉浸模式下切回 2D，先把界面还回来
   if (opt.mode === 'walk'){ walkCtl.unlock(); stopTouchWalk(); $('#hint3d').textContent = HINT_ORBIT; $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir); orbit.target.copy(camera.position).addScaledVector(dir, 3).setY(0); opt.mode = 'orbit'; syncModeBtns(); }
   fly = null; orbit.enabled = false; showLabels(false); stage.classList.add('animating');
@@ -951,7 +1138,8 @@ function groundAt(x, y){
   return {x:hit.x*1000 + OX, y:hit.z*1000 + OY, s};
 }
 function updateSel(){
-  const key = ui.sel?.kind === 'furn' ? ui.sel.id : '';
+  /* 沉浸出片时不画选中框：那是编辑态的辅助线，留在成片里像一条红框瑕疵。 */
+  const key = opt.cine ? '' : (ui.sel?.kind === 'furn' ? ui.sel.id : '');
   if (key !== selKey){
     selKey = key;
     if (selHelper){ scene.remove(selHelper); selHelper.geometry.dispose(); selHelper = null; }
@@ -959,13 +1147,153 @@ function updateSel(){
     if (g){ selHelper = new THREE.BoxHelper(g, 0xb5653a); scene.add(selHelper); }
   }
   if (selHelper) selHelper.update();
+  syncFurnBar();
+}
+
+/* ======================= 设备交互（开关电器 / 灯具 / 柜门） =======================
+ * 「点一下有反应」是 3D 从沙盒变成可玩场景的分水岭。这里只做一件事：
+ * 按 render/devices.mjs 的 kind 改变已标记部件（userData.actor）的材质与旋转。
+ * 状态不写进 state —— 开灯 / 开门属于「看房体验」，不是设计方案，
+ * 不该被撤销栈和云存档记录下来。重建场景后按 deviceOn 恢复即可。 */
+const deviceOn = new Map();          // fid -> boolean
+const spinning = new Map();          // fid -> {mesh, speed}
+const flames = new Map();            // fid -> [cone]（点着火时每帧抖一下）
+
+let tvTex = null;
+/** 电视画面：程序生成的风景图，零加载。关屏时整张图撤掉，不留残影。 */
+function tvTexture(){
+  if (tvTex) return tvTex;
+  const cv = document.createElement('canvas'); cv.width = 160; cv.height = 90;
+  const g = cv.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 90);
+  sky.addColorStop(0, '#8fcfe0'); sky.addColorStop(.55, '#cfe6e2'); sky.addColorStop(1, '#f0e3c8');
+  g.fillStyle = sky; g.fillRect(0, 0, 160, 90);
+  g.fillStyle = 'rgba(255,246,214,.95)'; g.beginPath(); g.arc(118, 26, 9, 0, 7); g.fill();
+  g.fillStyle = '#5f8471'; g.beginPath(); g.moveTo(0, 64); g.lineTo(34, 38); g.lineTo(68, 62); g.lineTo(112, 32); g.lineTo(160, 58); g.lineTo(160, 90); g.lineTo(0, 90); g.fill();
+  g.fillStyle = '#b9a37c'; g.beginPath(); g.moveTo(0, 78); g.lineTo(52, 68); g.lineTo(104, 80); g.lineTo(160, 70); g.lineTo(160, 90); g.lineTo(0, 90); g.fill();
+  tvTex = new THREE.CanvasTexture(cv); tvTex.colorSpace = THREE.SRGBColorSpace;
+  return tvTex;
+}
+
+function actorsOf(g, kind){
+  const out = [];
+  g.traverse(o => { if (o.isMesh && o.userData.actor === kind) out.push(o); });
+  return out;
+}
+
+/** 应用某个设备状态的视觉部分（也用于场景重建后的恢复） */
+function paintDevice(g, kind, on){
+  const base = o => o.userData.base || {};
+  switch (kind){
+    case 'lamp': {
+      actorsOf(g, 'lamp').forEach(o => {
+        const b = base(o), m = o.material;
+        m.emissiveIntensity = on ? 2.6 : b.emissiveIntensity;
+        m.emissive.setHex(on ? 0xffd79a : b.emissive);
+      });
+      /* 灯自己的点光：跟着家具走，开灯时周围一圈真的会亮。
+       * 强度按「明显比室内环境亮一档」调，太小就只剩灯罩发光、地面没反应。 */
+      let pl = g.userData.light;
+      if (!pl){
+        pl = new THREE.PointLight(0xffd9a8, 0, 6.5, 1.7);
+        pl.position.set(0, 1.35, 0);
+        g.add(pl); g.userData.light = pl;
+      }
+      pl.intensity = on ? 9 : 0;
+      break;
+    }
+    case 'screen': {
+      actorsOf(g, 'screen').forEach(o => {
+        const b = base(o), m = o.material;
+        m.emissiveIntensity = on ? 1.35 : b.emissiveIntensity;
+        m.emissive.setHex(on ? 0xffffff : b.emissive);
+        m.color.setHex(on ? 0xffffff : 0x0b0e13);
+        m.map = on ? tvTexture() : null;
+        m.emissiveMap = on ? tvTexture() : null;
+        m.needsUpdate = true;
+      });
+      break;
+    }
+    case 'door': {
+      /* 双开门按左右向外开，单开门统一向外；只开一条缝（≈19°），
+       * 因为门板是绕自身中心转的，开太大就穿出柜体了。 */
+      actorsOf(g, 'door').forEach(o => {
+        const b = base(o), dir = (o.position.x || 0) >= 0 ? -1 : 1;
+        o.rotation.y = on ? dir*0.33 : b.rotY;
+      });
+      actorsOf(g, 'inner').forEach(o => {
+        const b = base(o), m = o.material;
+        m.emissiveIntensity = on ? 1.5 : b.emissiveIntensity;
+      });
+      break;
+    }
+    case 'drum': {
+      const list = actorsOf(g, 'drum');
+      actorsOf(g, 'panel').forEach(o => {
+        const b = base(o), m = o.material;
+        m.emissiveIntensity = on ? 1.6 : b.emissiveIntensity;
+      });
+      if (list.length) spinning.set(g.userData.fid, on ? {mesh:list[0], speed:2.6} : {mesh:list[0], speed:0});
+      break;
+    }
+    case 'flap': {
+      actorsOf(g, 'flap').forEach(o => {
+        const b = base(o);
+        o.rotation.x = on ? b.rotX + .42 : b.rotX;
+      });
+      actorsOf(g, 'panel').forEach(o => {
+        const b = base(o), m = o.material;
+        m.emissiveIntensity = on ? 1.5 : b.emissiveIntensity;
+      });
+      break;
+    }
+    case 'flame': {
+      const list = actorsOf(g, 'flame');
+      list.forEach(o => { o.visible = on; o.userData.flick = Math.random()*6.28; });
+      if (on && list.length) flames.set(g.userData.fid, list); else flames.delete(g.userData.fid);
+      break;
+    }
+    case 'faucet':
+      actorsOf(g, 'water').forEach(o => { o.visible = on; });
+      break;
+  }
+}
+
+/**
+ * 开 / 关一件设备。
+ * @returns {{type:string, name:string, on:boolean}|null} null 表示这件家具不可交互
+ */
+function setDevice(fid, on, {silent = false} = {}){
+  const g = furnG.children.find(o => o.userData.fid === fid);
+  if (!g) return null;
+  const type = g.userData.type, spec = deviceOf(type);
+  if (!spec) return null;
+  const next = on === undefined ? !deviceOn.get(fid) : !!on;
+  deviceOn.set(fid, next);
+  paintDevice(g, spec.kind, next);
+  if (!silent){
+    const name = tr(spec.name, spec.en);
+    window.FloorplanCore?.api?.toast?.(`${name} · ${tr(next ? spec.on : spec.off, next ? 'on' : 'off')}`);
+  }
+  return {type, name: spec.name, on: next};
+}
+
+/** 场景重建（改尺寸 / 撤销 / 换户型）后把开着的设备重新点亮 */
+function restoreDevices(){
+  if (!deviceOn.size) return;
+  for (const [fid, on] of deviceOn){
+    if (!on) continue;
+    const g = furnG.children.find(o => o.userData.fid === fid);
+    const spec = g && deviceOf(g.userData.type);
+    if (spec) paintDevice(g, spec.kind, true); else deviceOn.delete(fid);
+  }
 }
 
 /* ======================= 漫游 ======================= */
 // 触屏漫游：左下虚拟摇杆移动，在画面上拖动转向（iPad 不支持鼠标指针锁定）
-const HINT_ORBIT = () => COARSE ? tr('单指旋转 · 双指缩放 / 平移 · 点选家具后可拖动摆放 · 点门开关', '1 finger orbits · 2 fingers zoom / pan · select furniture to drag it · tap doors to open')
-  : tr('左键旋转 · 右键平移 · 滚轮缩放 · 选中家具后拖动可摆放 · 点击门开关', 'Left-drag orbits · right-drag pans · scroll zooms · select furniture to drag it · click doors to open');
-const HINT_TOUCHWALK = () => tr('左下摇杆移动 · 拖动画面转向 · 点门开关', 'Joystick moves · drag to look · tap doors to open');
+const HINT_ORBIT = () => COARSE ? tr('单指旋转 · 双指缩放 / 平移 · 双指双击电器开关 · 点选家具后可拖动摆放', '1 finger orbits · 2 fingers zoom / pan · double-tap appliances to toggle · select furniture to drag it')
+  : tr('左键旋转 · 右键平移 · 滚轮缩放 · 双击电器 / 柜门开关 · 选中家具后拖动可摆放', 'Left-drag orbits · right-drag pans · scroll zooms · double-click appliances and cabinet doors to toggle · drag selected furniture');
+const HINT_TOUCHWALK = () => tr('左下摇杆移动 · 拖动画面转向 · 双击电器开关', 'Joystick moves · drag to look · double-tap appliances to toggle');
 const HINT_WALK = () => tr('WASD 移动 · 鼠标转向 · Shift 快走 · E 开关门 · Esc 暂停', 'WASD moves · mouse looks · Shift runs · E opens doors · Esc pauses');
 function syncHint3d(){ $('#hint3d').textContent = opt.mode === 'orbit' ? HINT_ORBIT() : touchWalk ? HINT_TOUCHWALK() : HINT_WALK(); }
 let touchWalk = false;
@@ -1014,7 +1342,16 @@ function setMode(m){
     orbit.target.set(0, 0, 0); flyTo(isoWhole());
   }
   showLabels(opt.labels && m === 'orbit');
-  archUp.traverse(o => { if (o.userData.walkOnly) o.visible = m === 'walk'; });
+  syncDetails();
+}
+/* 墙棱线只在漫游里需要（防迷路）；踢脚线在出片时也要 —— 少了它，
+ * 白墙和地板直接相接，画面一眼就是「没装修完的白模」。 */
+function syncDetails(){
+  if (!archUp) return;
+  archUp.traverse(o => {
+    if (!o.userData.walkOnly) return;
+    o.visible = opt.mode === 'walk' || (opt.cine && o.userData.skirt);
+  });
 }
 function blocked(x, z, r = .22){
   for (const [x0, z0, x1, z1] of colliders) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r) return true;
@@ -1041,11 +1378,279 @@ function stepWalk(dt){
   if (!blocked(p.x, p.z + mv.z)) p.z += mv.z;
 }
 addEventListener('keydown', e => {
-  if (!active || e.target.matches('input,select,textarea')) return;
+  if (!active || (e.target instanceof Element && e.target.matches('input,select,textarea'))) return;
+  if (e.code === 'Escape' && opt.cine){ cinema(false); return; }
+  if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && opt.mode === 'orbit'){ cinema(); return; }
   keys[e.code] = true;
   if (opt.mode === 'walk' && e.code === 'KeyE'){ const h = pick(); if (h?.door && h.dist < 2.5) h.door.open = !h.door.open; }
 });
 addEventListener('keyup', e => keys[e.code] = false);
+
+/* ======================= 机位 / 场景条 / 沉浸出片 =======================
+ * 3D 原本只有一个固定斜视角度：好看的角度用户碰不到，能碰到的角度又不好看。
+ * 这里补三样东西：
+ *   ① 机位 —— 「全屋」鸟瞰 + 按面积取前四间房的「人眼视角」（1.5 m、广角）
+ *   ② 光线 —— 晨 / 午 / 黄昏 / 夜 四档氛围（天空、雾、补光、曝光一起换）
+ *   ③ 出片 —— 收起全部界面，缓慢环绕，按 2 倍分辨率存 PNG
+ * 这三件事共同决定「观赏性」：换个角度就换一副画面。 */
+let curShot = '', autoT = 0, fbKey = '';
+
+const polyArea = poly => Math.abs(poly.reduce((s, p, i) => {
+  const q = poly[(i + 1) % poly.length];
+  return s + p[0]*q[1] - q[0]*p[1];
+}, 0)) / 2;
+
+/** 点是否落在多边形内（射线法）。机位要在 L 形房间里挑到真正的空角落。 */
+function inPoly([px, py], poly){
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** 家具到某点的「净空」距离（mm）。旋转家具按外接半宽算，宁可保守。 */
+function clearanceAt(x, y){
+  let best = 9999;
+  for (const f of state.furniture){
+    const a = (f.rot || 0) * Math.PI/180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+    const hw = (f.w/2)*c + (f.d/2)*s, hh = (f.w/2)*s + (f.d/2)*c;
+    const dx = Math.max(0, Math.abs(x - f.cx) - hw), dy = Math.max(0, Math.abs(y - f.cy) - hh);
+    best = Math.min(best, Math.hypot(dx, dy));
+  }
+  return best;
+}
+
+/* 房间人眼机位：站在房间一角向对角看。
+ * 不用正中平视——那样四面墙等距、没有纵深，像监控画面；
+ * 角落视角有前景家具 + 远景墙，最接近装修效果图的构图。
+ *
+ * 但柜子常常就贴着角落摆，固定取「左下角」会把相机塞进衣柜里：
+ * 画面只剩一块背光的内壁（实测厨房机位半个屏幕是黑的）。
+ * 所以四个角都算一遍，按「离最近家具的距离」挑最空的那个。
+ *
+ * 净空只是及格线：客厅最空的角往往在电视墙那一侧，拍出来是一张背面照。
+ * 因此还要奖励「朝这个方向看过去有多少家具」——效果图卖的是家具，不是墙。 */
+const ROOM_CORNERS = [
+  {px:.16, py:.18, tx:.80, ty:.76},
+  {px:.84, py:.18, tx:.20, ty:.76},
+  {px:.84, py:.82, tx:.20, ty:.24},
+  {px:.16, py:.82, tx:.80, ty:.24},
+];
+/** 从这个点朝 (tx,ty) 看，真正落在画面里的家具有多少：越多越值得拍。
+ *  用与 shotTo 一致的水平视场角判定，而不是「差不多朝那边」——
+ *  差一点点，站在电视墙那侧就会把电视甩到画外，只剩一面白墙。 */
+/* 房间机位的视场角。56° 只够拍一面墙：沙发和电视在对面两面墙上，
+ * 站一边必然甩掉另一边。室内效果图常用 24mm 左右（水平 ≈ 74°），所以给到 64°。 */
+const ROOM_FOV = 64;
+
+/** 决定「这张图拍的是什么」的家具：机位必须把它们收进画面。
+ *  只按面积算的话，沙发/床之外的东西（尤其是薄薄的壁挂电视）会被忽略。 */
+const FEATURE = new Set(['tv', 'sofa', 'cornersofa', 'bed', 'table', 'desk', 'stove', 'ksink']);
+
+/** 只数**本房间**的家具：厨房机位曾经因为「餐厅那桌 6 件」分数更高，
+ *  把镜头转向隔壁，自家橱柜台面只剩左边缘一条。 */
+function facingScore(px, py, tx, ty, poly){
+  const dx = tx - px, dy = ty - py, len = Math.hypot(dx, dy) || 1;
+  const ux = dx/len, uy = dy/len;
+  const vfov = ROOM_FOV * Math.PI/180;                          // 与 roomEyePose 的机位一致
+  const half = Math.atan(Math.tan(vfov/2) * Math.max(1, SW()/Math.max(1, SH()))) * .92;
+  let n = 0;
+  for (const f of state.furniture){
+    if (!inPoly([f.cx, f.cy], poly)) continue;                  // 隔壁房间的不算数
+    const vx = f.cx - px, vy = f.cy - py, d = Math.hypot(vx, vy);
+    if (!d) continue;
+    const ang = Math.acos(Math.max(-1, Math.min(1, (vx*ux + vy*uy) / d)));
+    if (ang > half) continue;
+    /* 大件权重高，但每件至少 0.3：电视只有 1450×80，纯按面积算几乎是零，
+     * 机位就会挑一个「看不见电视」的墙角，把客厅拍成沙发特写。
+     * 「在不在画面里」比「在不在正中间」重要，所以只留 45% 给居中度。 */
+    const w = (.3 + Math.min(1, (f.w * f.d) / 1.2e6)) + (FEATURE.has(f.type) ? 1 : 0);
+    n += w * (.45 + .55 * (1 - ang/half));
+  }
+  return Math.min(n, 9) * 120;
+}
+
+function roomEyePose(id){
+  const r = planGeometry().ROOMS?.find(x => x.id === id);
+  if (!r?.poly?.length) return null;
+  const xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const w = x1 - x0, h = y1 - y0;
+  const eye = Math.min(w, h) > 3600 ? 1.52 : 1.44;   // 小房间压低视点，广角下装得下更多
+  let best = ROOM_CORNERS[0], bestScore = -Infinity;
+  for (const c of ROOM_CORNERS){
+    const px = x0 + w*c.px, py = y0 + h*c.py;
+    if (!inPoly([px, py], r.poly)) continue;          // 凸出部分不算角落
+    const gap = Math.min(clearanceAt(px, py), 600);
+    const tx = x0 + w*c.tx, ty = y0 + h*c.ty;
+    /* ① 净空（别站进柜子里，600mm 封顶，够用就不再加分）
+     * ② 目标点得在房间里 ③ 这条视线里能装下多少家具（权重最高） */
+    const score = gap * .15
+      + (inPoly([tx, ty], r.poly) ? 150 : 0)
+      + facingScore(px, py, tx, ty, r.poly);
+    if (score > bestScore){ bestScore = score; best = c; }
+  }
+  const px = x0 + w*best.px, py = y0 + h*best.py;
+  const tx = x0 + w*best.tx, ty = y0 + h*best.ty;
+  return pose(new THREE.Vector3(wx(tx), 1.15, wz(ty)), new THREE.Vector3(wx(px), eye, wz(py)));
+}
+
+/* 出片时的视场角。透视相机的 fov 是「垂直」角度，竖起的手机屏幕 aspect≈0.46，
+ * 同样的 50° 在竖屏上水平视野只剩 24°，室内只能看到一面墙。
+ * 竖屏按反比补偿，上限 86°（再大边缘就会拉伸成鱼眼）。 */
+function cineFov(){
+  const aspect = SW()/Math.max(1, SH());
+  return aspect >= 1 ? 50 : Math.min(86, Math.round(50*0.78/Math.max(.5, aspect)));
+}
+
+function syncShotBtns(){ document.querySelectorAll('#shotSet .btn').forEach(b => b.classList.toggle('on', b.dataset.shot === curShot)); }
+
+/** 某个机位对应的位姿（未知房间回落全屋） */
+function shotPose(kind){
+  if (kind === 'whole') return isoWhole();
+  return roomEyePose(kind) || isoWhole();
+}
+
+function shotTo(kind){
+  if (!active) return;
+  curShot = kind; syncShotBtns();
+  if (opt.mode === 'walk') setMode('orbit');
+  const P = shotPose(kind);
+  if (P) flyTo(P, 1250, kind === 'whole' ? (opt.cine ? cineFov() : FOV) : ROOM_FOV + (SW() < SH() ? 2 : 0));
+}
+
+function bindSceneBar(){
+  const set = $('#shotSet');
+  if (!set) return;
+  const rooms = [...(planGeometry().ROOMS || [])]
+    .filter(r => r.poly?.length && r.counted !== false)
+    .sort((a, b) => polyArea(b.poly) - polyArea(a.poly))
+    .slice(0, 4);
+  set.innerHTML = `<button class="btn on" data-shot="whole">${tr('全屋', 'Whole')}</button>`
+    + rooms.map(r => `<button class="btn" data-shot="${esc(r.id)}">${esc(nm(r.name) || r.id)}</button>`).join('');
+  set.querySelectorAll('[data-shot]').forEach(b => b.onclick = () => shotTo(b.dataset.shot));
+
+  const ms = $('#moodSet');
+  ms.innerHTML = Object.entries(MOODS).map(([id, m]) =>
+    `<button class="btn" data-mood="${id}" title="${esc(tr(m.name + '的光线', m.en + ' light'))}">${esc(tr(m.name, m.en))}</button>`).join('');
+  ms.querySelectorAll('[data-mood]').forEach(b => b.onclick = () => setMood(b.dataset.mood));
+
+  $('#cineBtn').onclick = () => cinema(true);
+  $('#cineSave').onclick = () => shot2x();
+  $('#cineExit').onclick = () => cinema(false);
+  $('#cineHud').addEventListener('pointermove', () => {
+    const tip = $('#cineTip'); if (tip && !tip.classList.contains('gone')) tip.classList.add('gone');
+  }, {passive:true});
+  /* 默认机位取面积最大的房间（通常是客厅），不是「全屋」。
+   * 全屋斜视看清的是结构，室内人眼视角才是能发出去的那张图 —— 第一次点「出片」
+   * 应该直接给后者，想看结构再点「全屋」。 */
+  if (!curShot) curShot = rooms[0]?.id || 'whole';
+  syncShotBtns();
+  setMood(opt.mood);
+}
+
+/* 沉浸：所有面板收起，只剩画面。拖动时暂停自动环绕，松手 3 秒后再转。 */
+function cinema(on){
+  if (on === undefined) on = !opt.cine;
+  if (on && !active) return false;
+  if (on === opt.cine) return opt.cine;
+  opt.cine = on;
+  document.body.classList.toggle('cinema', on);
+  const hud = $('#cineHud');
+  if (hud) hud.hidden = !on;
+  const tip = $('#cineTip');
+  if (tip){
+    tip.classList.remove('gone');
+    /* 提示 4 秒后自己淡出：出片模式的意义是「只剩画面」，
+     * 常驻一行操作说明和暗角叠在一起很脏。 */
+    clearTimeout(tip._t);
+    if (on) tip._t = setTimeout(() => tip.classList.add('gone'), 4000);
+  }
+  orbit.autoRotate = on; orbit.autoRotateSpeed = .36;
+  orbit.maxPolarAngle = Math.PI * (on ? .52 : .495);
+  camera.fov = on ? cineFov() : FOV; camera.updateProjectionMatrix();
+  if (on){
+    updateCineMeta(); showLabels(false); syncFurnBar();
+    /* 画布从 700×560 变成整屏，同一条相机轨迹在两种比例下装不下同一个户型。
+     * 进入时按当前画幅重新取一次景 —— 顺便也成了「推镜」的转场。 */
+    const P = shotPose(curShot); if (P) flyTo(P, 900, cineFov());
+    syncDetails();
+  }
+  else { showLabels(opt.labels && opt.mode === 'orbit' && !anim); syncDetails(); }
+  clearTimeout(autoT);
+  return opt.cine;
+}
+function updateCineMeta(){
+  const el = $('#cineMeta'); if (!el) return;
+  const plan = planGeometry();
+  const total = (plan.ROOMS || []).reduce((s, r) => s + polyArea(r.poly), 0) / 1e6;
+  const m = MOODS[opt.mood] || MOODS.noon;
+  const hh = String(Math.floor(opt.hour)).padStart(2, '0'), mm = String(Math.round(opt.hour % 1 * 60)).padStart(2, '0');
+  const name = plan.name || plan.meta?.name || tr('户型', 'Plan');
+  el.textContent = `${name} · ${total.toFixed(1)} ㎡ · ${tr(m.name, m.en)} ${hh}:${mm}`;
+}
+/* 2 倍分辨率出图：临时放大帧缓冲再截图，画布显示尺寸不变 */
+function shot2x(){
+  if (!inited || !active) return;
+  const w = SW(), h = SH(), pr = renderer.getPixelRatio();
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(w*2, h*2, false);
+    camera.aspect = w/h; camera.updateProjectionMatrix();
+    labelRenderer.setSize(w*2, h*2);
+    renderer.render(scene, camera);
+    const a = document.createElement('a');
+    a.download = tr('户型效果图', 'floor-plan-render') + '.png';
+    a.href = renderer.domElement.toDataURL('image/png');
+    a.click();
+  } finally {
+    renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
+    camera.aspect = w/h; camera.updateProjectionMatrix();
+    labelRenderer.setSize(w, h);
+    renderer.render(scene, camera);
+  }
+}
+
+/* 选中家具的浮动条：旋转 / 换色 / 复制 / 删除。
+ * 2D 里这些在底部工具坞，3D 以前只能拖动 + 框选高亮，改不了颜色 —— 少了最像「装修」的那一下。 */
+function syncFurnBar(){
+  const el = $('#furnBar'); if (!el) return;
+  const f = ui.sel?.kind === 'furn' ? getF(ui.sel.id) : null;
+  const dev = f ? deviceOf(f.type) : null;
+  const devOn = !!f && !!deviceOn.get(f.id);
+  const key = f ? `${f.id}|${f.name}|${f.color}|${f.rot}|${devOn ? 1 : 0}` : '';
+  if (key === fbKey) return;
+  fbKey = key;
+  if (!f || !active || opt.mode !== 'orbit' || opt.cine){ el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = `<span class="fb-name">${esc(f.name)}</span><i class="fb-dot"></i>
+    ${dev ? `<button class="btn fb-power${devOn ? ' on' : ''}" data-fb="power" title="${esc(tr('开关这件设备', 'Switch this device'))}">⏻ ${esc(tr(devOn ? dev.off : dev.on, devOn ? 'Off' : 'On'))}</button><i class="fb-dot"></i>` : ''}
+    <button class="btn" data-fb="rotL" title="${tr('逆时针 90°', 'Rotate left 90°')}">↺</button>
+    <button class="btn" data-fb="rotR" title="${tr('顺时针 90°', 'Rotate right 90°')}">↻</button>
+    <i class="fb-dot"></i>
+    ${SWATCHES.map(c => `<button class="sw${sameColor(c, f.color) ? ' on' : ''}" data-fb="color" data-color="${c}" title="${tr('换成这个颜色', 'Use this colour')}"></button>`).join('')}
+    <i class="fb-dot"></i>
+    <button class="btn" data-fb="dup">${tr('复制', 'Copy')}</button>
+    <button class="btn danger" data-fb="del">${tr('删除', 'Delete')}</button>`;
+  el.querySelectorAll('.sw').forEach(s => { s.style.background = s.dataset.color; });
+  el.onclick = e => {
+    const b = e.target.closest('[data-fb]'); if (!b) return;
+    const api = window.FloorplanCore?.api; if (!api) return;
+    const act = b.dataset.fb;
+    if (act === 'rotL') api.rotateSelected(-90);
+    else if (act === 'rotR') api.rotateSelected(90);
+    else if (act === 'dup') api.duplicateSelected();
+    else if (act === 'del') api.removeSelected();
+    else if (act === 'power') setDevice(f.id);
+    else if (act === 'color'){
+      const next = b.dataset.color;
+      if (sameColor(next, f.color)) return;
+      api.recolorSelected(next);
+    }
+  };
+}
 
 /* ======================= 工具栏 ======================= */
 function syncModeBtns(){ document.querySelectorAll('#modes3d .btn').forEach(b => b.classList.toggle('on', b.dataset.mode === opt.mode)); }
@@ -1075,9 +1680,22 @@ function bindUI(){
     const k = b.dataset.t; opt[k] = !opt[k]; b.classList.toggle('on', opt[k]);
     if (k === 'furn'){ furnG.visible = opt.furn; if (!opt.furn && ui.sel?.kind === 'furn') select(null); }
     if (k === 'labels') showLabels(opt.labels && opt.mode === 'orbit' && !anim);
-    if (k === 'night') applyLight();
+    if (k === 'night') setMood(opt.night ? 'night' : 'noon');
   });
   $('#sun').oninput = e => { opt.hour = +e.target.value; applyLight(); };
+  /* 沉浸模式：用户一动就停转，松手 3 秒后再缓缓绕起来。
+   * 不停的话手势和自动旋转会互相拉扯，镜头像喝醉。 */
+  const cv = renderer.domElement;
+  cv.addEventListener('pointerdown', () => { if (!opt.cine) return; orbit.autoRotate = false; clearTimeout(autoT); });
+  const resume = () => {
+    if (!opt.cine) return;
+    clearTimeout(autoT);
+    autoT = setTimeout(() => { if (opt.cine && !anim && opt.mode === 'orbit') orbit.autoRotate = true; }, 3000);
+  };
+  cv.addEventListener('pointerup', resume);
+  cv.addEventListener('pointercancel', resume);
+  cv.addEventListener('wheel', resume, {passive:true});
+  bindSceneBar();
 }
 
 /* ======================= 主循环 ======================= */
@@ -1087,10 +1705,21 @@ function loop(){
   raf = requestAnimationFrame(loop);
   const dt = Math.min(clock.getDelta(), .05), now = performance.now();
   if (anim){ const t = clamp01((now - anim.t0)/anim.dur); anim.fn(t); if (t >= 1){ const r = anim.res; anim = null; r(); } }
-  else if (fly){ const t = clamp01((now - fly.t0)/fly.dur); camTween(fly.A, fly.B, ease(t)); if (t >= 1) fly = null; }
+  else if (fly){
+    const t = clamp01((now - fly.t0)/fly.dur), e = ease(t);
+    camTween(fly.A, fly.B, e);
+    if (fly.fov1 != null){ camera.fov = fly.fov0 + (fly.fov1 - fly.fov0)*e; camera.updateProjectionMatrix(); }
+    if (t >= 1) fly = null;
+  }
   else if (opt.mode === 'orbit') orbit.update();
   else stepWalk(dt);
   doors.forEach(d => { const tg = d.open ? d.a1 : d.a0; d.cur += (tg - d.cur) * Math.min(1, dt*6); d.pivot.rotation.y = d.cur; });
+  /* 设备动效：滚筒匀速转，火焰抖一抖。都只在开着的时候跑，关掉就没有开销。 */
+  spinning.forEach(s => { if (s.speed) s.mesh.rotation.z += s.speed*dt; });
+  if (flames.size) flames.forEach(list => list.forEach(o => {
+    o.scale.y = .82 + Math.sin(now*.014 + o.userData.flick)*.16;
+    o.scale.x = o.scale.z = .94 + Math.sin(now*.019 + o.userData.flick)*.06;
+  }));
   updateSel();
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
@@ -1098,12 +1727,169 @@ function loop(){
 
 function shot(){ const a = document.createElement('a'); a.download = tr('户型装修方案', 'floor-plan-design') + '-3D.png'; a.href = renderer.domElement.toDataURL('image/png'); a.click(); }
 
+/* ======================= 模型导出（GLB / OBJ / STL） =======================
+ * 导出范围是「墙体 + 门窗 + 家具」这套可交付模型，不含地面、灯光和房间标签。
+ * 三种格式共用同一份网格收集结果；GLB 交给 three 官方导出器（保留材质与层级），
+ * OBJ / STL 走 core/mesh-export 的纯函数（1 单位 = 1 m，Y 轴朝上）。
+ * 几何在导出前已烘进世界矩阵，拿到手就是摆好的整套方案。 */
+const modelRoots = () => [[archUp, 'architecture'], [furnG, 'furniture']].filter(([g]) => !!g);
+
+/** 往上找最近的家具类型（finalizeFurniture 写在 group 上），用于给网格起名 */
+function typeOf(node){
+  for (let p = node; p; p = p.parent){
+    if (p.userData?.type) return p.userData.type;
+    if (p === archUp || p === furnG) break;
+  }
+  return null;
+}
+
+/** 导出节点名：零件名（DSL）> 家具类型 > 场景自带名 > 大类 + 序号 */
+function meshName(o, label, index){
+  const type = typeOf(o);
+  if (o.userData.part) return type ? `${type}.${o.userData.part}` : o.userData.part;
+  return o.name || type || `${label}_${index}`;
+}
+
+function collectModelMeshes(){
+  const out = [];
+  for (const [root, label] of modelRoots()){
+    let n = 0;
+    root.traverse(o => {
+      if (!o.isMesh || o.isInstancedMesh || !o.geometry?.attributes?.position) return;
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);   // 世界矩阵烘进顶点
+      const pos = geo.attributes.position, nrm = geo.attributes.normal;
+      if (!pos?.count){ geo.dispose(); return; }
+      /* 名字优先级：零件名（DSL）> 家具类型 > 场景里自带的名字 > 大类 + 序号。
+       * 一堆都叫 mesh 的 OBJ 在大纲里没法用，导出就该带语义。 */
+      out.push({
+        name: meshName(o, label, ++n),
+        positions: Array.from(pos.array),
+        normals: nrm ? Array.from(nrm.array) : null,
+        indices: geo.index ? Array.from(geo.index.array) : null,
+        material: o.material,                // 只有 GLB 用得上，OBJ / STL 忽略
+      });
+      geo.dispose();                         // 只是临时副本，别把它留在显存里
+    });
+  }
+  return out;
+}
+
+/** 导出前的体量统计，菜单里先告诉用户多大，再让他点 */
+const modelStats = () => meshStats(collectModelMeshes());
+
+/**
+ * 生成模型文件（不触发下载，交给调用方处理，便于自动化测试）。
+ * @param {'glb'|'obj'|'stl'} format
+ * @returns {Promise<{blob:Blob, name:string, stats:object}>}
+ */
+async function modelFile(format = 'glb'){
+  const fmt = MODEL_FORMATS.find(f => f.id === String(format).toLowerCase());
+  if (!fmt) throw new Error(`unsupported format: ${format}`);
+  if (!inited || !scene || !active) throw new Error(tr('3D 场景还没准备好，先切到 3D 再导出', '3D scene is not ready — switch to 3D first'));
+  scene.updateMatrixWorld(true);
+  const base = tr('户型装修方案', 'floor-plan-design') + '-3D';
+  /* 三种格式共用一次收集：网格 40 万顶点，重复收集一遍要多花一两秒 */
+  const meshes = collectModelMeshes();
+  const stats = meshStats(meshes);
+
+  if (fmt.id === 'glb'){
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    /* 不能 Group.clone(true)：门的 pivot 挂在 userData 上，深拷贝会顺着引用
+     * 走到循环结构（three 内部还要 JSON.stringify 一次 userData）。这里按收集
+     * 结果重建：顶点已烘进世界坐标，材质原样复用。 */
+    const root = new THREE.Group(); root.name = 'floorplan';
+    for (const m of meshes){
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+      if (m.normals) geo.setAttribute('normal', new THREE.Float32BufferAttribute(m.normals, 3));
+      if (m.indices) geo.setIndex(m.indices);
+      const mesh = new THREE.Mesh(geo, m.material || new THREE.MeshStandardMaterial());
+      mesh.name = m.name;
+      root.add(mesh);
+    }
+    const data = await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: false });
+    root.traverse(o => o.isMesh && o.geometry?.dispose());   // 临时几何用完就放
+    return { blob: new Blob([data], { type: fmt.mime }), name: `${base}.${fmt.ext}`, stats };
+  }
+
+  const blob = fmt.id === 'obj'
+    ? new Blob([objFromMeshes(meshes, { title: base })], { type: fmt.mime })
+    : new Blob([stlFromMeshes(meshes, { title: base })], { type: fmt.mime });
+  return { blob, name: `${base}.${fmt.ext}`, stats };
+}
+
 function relang(){ syncWalkTexts(); if (inited) buildLabels(); }
+
+/* 顶栏「出片」：这是第一屏唯一的炫耀入口。
+ * 2D 下先切到 3D（setView 内部会 await 完整过渡），再进沉浸模式，一步到效果图。
+ * 已经在沉浸模式时变成「退出」。 */
+$('#quickShot')?.addEventListener('click', async () => {
+  const api = window.FloorplanCore?.api;
+  if (!api) return;
+  if (opt.cine){ cinema(false); return; }
+  if (!active){
+    try { await api.setView('3d'); } catch { return; }
+  }
+  if (!active) return;
+  cinema(true);
+});
 
 window.View3D = {
   enter, exit, relang,
   sync:() => sync(),
   shot, groundAt,
+  /* 沉浸出片 / 机位 / 光线：编辑器与自动化都可调用 */
+  cinema, shotTo, shot2x, setMood,
+  /* 设备交互：双击 3D 里的电器、或浮条上的电源键，都走这里 */
+  toggleDevice: fid => setDevice(fid),
+  setDevice: (fid, on) => setDevice(fid, on),
+  deviceState: fid => !!deviceOn.get(fid),
+  isDevice: fid => {
+    const g = furnG.children.find(o => o.userData.fid === fid);
+    return !!(g && deviceOf(g.userData.type));
+  },
+  /* 场景里所有可交互设备：自动化与「设备清单」都用它，免得测试自己遍历 three 树 */
+  devices: () => furnG.children.flatMap(o => {
+    const spec = deviceOf(o.userData.type);
+    return spec ? [{ id:o.userData.fid, type:o.userData.type, kind:spec.kind, on:!!deviceOn.get(o.userData.fid) }] : [];
+  }),
+  /* 部件当前状态快照：开关是否真的改到了材质上，一眼可查（比截图比对稳） */
+  actorState: fid => {
+    const g = furnG.children.find(o => o.userData.fid === fid);
+    if (!g) return null;
+    const out = [];
+    g.traverse(o => {
+      if (!o.isMesh || !o.userData.actor) return;
+      const m = o.material;
+      out.push({ kind:o.userData.actor, visible:o.visible,
+                 emissiveIntensity:+(m.emissiveIntensity ?? 0).toFixed(3),
+                 rotY:+o.rotation.y.toFixed(3), rotX:+o.rotation.x.toFixed(3) });
+    });
+    return out;
+  },
+  getMood:() => ({ mood:opt.mood, hour:opt.hour, night:opt.night, cine:opt.cine, shot:curShot }),
+  /* 诊断用：确认家具组是否真的立起来了（切 2D/3D 的动画状态机最容易在这里出错） */
+  debug:() => ({ grow, furnGrow, furnCount:furnG.children.length, furnVisible:furnG.visible,
+                 furnScaleY:furnG.scale.y, anim:!!anim, fly:!!fly, raf:!!raf, active, inited,
+                 /* 灯光实测值：夜景发灰 / 正午发白时，先看这三项有没有按档位切过去 */
+                 light:{ sun:+sun.intensity.toFixed(2), hemi:+hemi.intensity.toFixed(2),
+                         fill:fill ? +fill.intensity.toFixed(2) : 0, exp:+renderer.toneMappingExposure.toFixed(2) } }),
+  /* 屏幕坐标拾取：自动化测试用它确认「点得到哪件家具」，比截图猜坐标可靠 */
+  pickAt:(x, y) => (active ? pick({clientX:x, clientY:y}) : null),
+  /* 射线诊断：屏幕上某点最前面的到底是什么网格（发光异常 / 空白区域自查用） */
+  probe:(x, y) => {
+    if (!active) return null;
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(x/SW()*2 - 1, -(y/SH())*2 + 1), camera);
+    const h = rc.intersectObjects(scene.children, true).find(i => i.object.isMesh);
+    if (!h) return null;
+    const m = h.object.material, one = Array.isArray(m) ? m[0] : m;
+    return { name:h.object.name || h.object.type, room:h.object.userData.room, fid:h.object.userData.fid,
+             mat:one?.type, color:one?.color?.getHexString?.(), emissive:one?.emissive?.getHexString?.(),
+             emissiveIntensity:one?.emissiveIntensity, dist:+h.distance.toFixed(2) };
+  },
+  /* 模型导出（菜单「文件 → 导出 3D 模型」走这里）：返回 {blob,name,stats} */
+  modelFile, modelStats, formats: MODEL_FORMATS,
   flyToRoom:id => active && !anim && flyToRoom(id),
   walking:() => active && opt.mode === 'walk',
   /* 切换户型：几何变了，缓存签名失效，需要整体重建（未进 3D 时下次进入自动重建） */

@@ -1,0 +1,78 @@
+# Floorplan Studio（全屋平面图工坊）
+
+> 2D 平面布置 + Three.js 3D 场景的全栈户型装修工作台。原生 Node HTTP，零前端框架。
+> 这份文件给读代码的模型：按顺序读，够你直接动手改。
+
+## 一句话架构
+
+`apps/studio`（可运行应用）+ `packages/design-domain`（纯规则包）。
+编辑器对外只有两个稳定全局：`window.FloorplanCore`（数据 + API）与 `window.View3D`（3D）。
+
+## 想做什么 → 读哪里
+
+| 目标 | 文件 |
+|---|---|
+| 加家具（声明式，推荐） | `docs/model-dsl.md` → 写一份 `parts` spec，`registerFurnitureType({ parts })` |
+| 加家具（要动态几何 / 贴图） | `apps/studio/src/client/view3d/kit.mjs` + `registerFurnitureType({ build3d })` |
+| 加户型 | `packages/design-domain/src/plan/*.mjs` 或 `apps/studio/data/plans/*.json` |
+| 改体检 / 风格 / 自动布置 | `packages/design-domain/src/play.mjs`（**唯一规则来源**） |
+| 改图片识图 | `packages/design-domain/src/photo-vision.mjs`（纯前端信号处理，不联网） |
+| 改房间几何（图 → 户型） | `packages/design-domain/src/photo-plan.mjs` |
+| 改 2D 渲染 | `apps/studio/src/client/editor.mjs` + `render/*.mjs` |
+| 改 3D 场景 / 相机 / 漫游 | `apps/studio/src/client/scene3d.js` |
+| 加可交互电器 / 改开关效果 | `apps/studio/src/client/render/devices.mjs`（表）+ `scene3d.js` 的 `paintDevice()` |
+| 导出模型（GLB/OBJ/STL） | `apps/studio/src/client/core/mesh-export.mjs`（纯序列化）+ `scene3d.js` 的 `modelFile()` |
+| 加 REST 接口 | `apps/studio/src/server/server.mjs` |
+
+## 稳定边界（不要打破）
+
+```js
+window.FloorplanCore = { api, view, plugins }
+  .api      读状态 / 编辑 / 撤销 / 玩法 / 图片户型 / 语言 / toast / modelFile
+  .view     给 scene3d.js 的桥接（state / plan / WALLS / ROOMS / select / commit…）
+  .plugins  registerFurnitureType / registerMaterial / on
+window.View3D = { enter, exit, sync, shot, groundAt, modelFile, modelStats, formats, available,
+                  cinema, shotTo, setMood, shot2x, getMood,          // 观赏 / 出片
+                  toggleDevice, setDevice, deviceState, isDevice, devices, actorState }  // 电器开关
+```
+
+功能模块只准走这两个入口；反过来 `scene3d.js` 只从 `.view` 读状态。
+
+## 单位与坐标
+
+- 平面：mm，`cx/cy` 是家具中心，`rot` 是顺时针角度
+- 3D：米（`M(v) = v / 1000`），家具原点在中心底面，背面朝 -z
+- 3D 世界把户型中心放在原点（`OX=6000, OY=5300`），层高 2.8 m
+
+## 必读的坑
+
+1. `setView` 必须 try/catch 回滚 `viewMode` / `switching`，否则无 WebGL 的设备永久卡死。
+2. `switching` 期间的 2D/3D 点击要存进 `pendingView` 并在 settle 后补上，否则被静默吞掉。
+3. 改了 `packages/design-domain` 必须重启服务（Node ESM 缓存），否则 `/api/*` 与浏览器用到两套规则。
+4. `three` 是仓库内 vendor 副本（`apps/studio/vendor/three/`），**新增 addon import 必须把文件一起拷进来**，
+   否则浏览器 404、整块模块挂掉。
+5. 体积：`three.module.js` 走 CDN 实测首屏 16 s，所以必须本地分发。
+6. 不要 `Group.clone(true)` 导出场景：门的 pivot 挂在 `userData` 上会形成循环引用。
+7. 设备开关改的是材质，材质必须 `clone()`：`mat()` 是全局缓存，不 clone 会「开一盏灯全屋同款一起亮」。
+8. 设备开关状态存在 `deviceOn` 里，**不写进 `state`**（不该进撤销栈）；改尺寸 / 撤销重建场景后靠 `restoreDevices()` 恢复。
+9. 挂装家具（电视）走 `play.mjs` 的 `MOUNT_ON`，不能交给网格搜索——会飘在柜子旁边；
+   叠在宿主家具上必须同时登记 `BUILTIN_PAIRS`，否则体检判重叠、默认方案掉出 100 分。
+10. 房间机位 `ROOM_FOV = 64`、四角择优（净空 + 画面内家具数，只算本房间）。改回 56° 会
+   拍不到对面墙的电视/沙发，改小净空权重会让相机钻进贴墙柜子。
+11. 夜景发灰先查两个数：`MOODS.night.ceil`（天花自发光）与 `MOODS.night.lamp`（每房间点光强度）。天花自发光恒定会把夜拍成白天。
+
+## 命令
+
+```bash
+pnpm install
+pnpm start          # http://127.0.0.1:3000
+pnpm test           # 177 条，纯函数为主，Node 直跑
+pnpm run check      # 全量 node --check
+```
+
+## 相关文档
+
+- `README.md` — 用户视角功能清单
+- `ARCHITECTURE.md` — 分层、边界、扩展规则、部署
+- `docs/model-dsl.md` — 家具零件程序（Parts DSL）完整语法
+- `skills/floorplan-studio/SKILL.md` — 让 Agent 用 CLI / HTTP 跑玩法流水线

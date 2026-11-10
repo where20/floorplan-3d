@@ -12,6 +12,8 @@
  *    render/furniture-svg.mjs 家具 2D 图例
  *    view3d/scene.mjs         Three.js 场景
  *    app-shell.js             顶部壳 / 云项目 / 挑战
+ *    play-panel.js            设计玩法面板（体检 / 风格 / 自动布置）
+ *    @floorplan/design-domain/play  玩法规则纯函数（与服务端 /api/play 同源）
  *
  *  对外只有两个稳定边界：window.FloorplanCore（数据）+ window.View3D（3D）。
  *  外部模块不要触碰本文件内部符号。
@@ -21,10 +23,21 @@ import { createI18n } from './core/i18n.mjs';
 import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from './core/geometry.mjs';
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
-import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans } from './core/plan-registry.mjs';
+import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
+/* 换色色板：2D 属性面板与 3D 浮动条共用同一份，选色不会两边不一致 */
+import { FABRIC_SWATCHES, sameHex } from './render/color.mjs';
+/* 设计玩法：与服务单 /api/play 同一份纯函数，浏览器侧不复制规则 */
+import {
+  inspectPlan, applyStyle as applyStyleDomain, autoLayout as autoLayoutDomain,
+  fixIssues as fixIssuesDomain, listStyles, getStyle,
+} from '@floorplan/design-domain/play';
+/* 图片户型：spec → 可注册的户型定义（与 Skill CLI 共用） */
+import { buildPlanFromSpec, planSummary } from '@floorplan/design-domain/photo-plan';
+/* 零件程序家具：示例家具本身就是 spec，注册后直接出现在家具库 */
+import { registerSampleParts } from './view3d/parts-samples.mjs';
 
 const i18n = createI18n();
 const tr = (zh, en) => i18n.tr(zh, en);
@@ -74,8 +87,16 @@ const getF = id => state.furniture.find(f => f.id === id);
 /* 交互状态（不持久化）：当前工具、选中项、测量中点、图层开关 */
 const ui = {
   tool: 'select', sel: null, mA: null, mCur: null,
+  /* 户型图底图（不进 state，避免大 base64 撑爆 localStorage 的方案存档） */
+  backdrop: null,
   layers: { dims: true, labels: true, furn: true, grid: false, bearing: false, wallSnap: true },
 };
+
+/* 图片生成的户型要能被导出 / 分享：记住它最初的 spec。
+ * 底图单独按户型 id 存——切到内置三室再切回来时不能把别人的户型图留在画布上，
+ * 也不能让重新打开的图片户型丢掉底图。底图只进内存，不进方案存档。 */
+const photoSpecs = new Map();
+const photoBackdrops = new Map();
 
 const COARSE = matchMedia('(pointer:coarse)').matches;   // iPad / 手机等触屏为主的设备
 const TAP = COARSE ? 9 : 4;                    // 手指按下后移动超过该像素才算拖动
@@ -85,8 +106,8 @@ const svg = $('#plan');
 
 /* 切换户型：几何常量全部重新绑定，store 用新户型重置。
  * 当前布置会先存进 undo 历史吗？否——户型变了坐标系，旧坐标无意义，直接重置。 */
-function switchPlan(id){
-  if (id === plan.id) return false;
+function switchPlan(id, { force = false } = {}){
+  if (id === plan.id && !force) return false;
   const next = activatePlan(id);
   plan = next;
   ({ WALLS, WINS, DOORS, SLIDES, ROOMS, DIM_CHAINS, ENTRY_MARK } = next);
@@ -94,6 +115,9 @@ function switchPlan(id){
   syncState();                     // 必须：setPlan 换了 store 内部的 state 对象，不同步的话
                                    // 这里的 state 还是旧引用，renderRooms 读到的 rooms 还是旧户型的
   ui.sel = null;
+  /* 底图跟着户型走：非图片户型一定是空的，图片户型恢复自己那份 */
+  ui.backdrop = photoBackdrops.get(id) ?? null;
+  renderBackdrop();
   viewCtl.setBounds(next.bounds);
   NOLABEL = noLabelTypes();
   buildLib(); renderOpenings(); renderDims();
@@ -174,9 +198,13 @@ function renderOpenings(){
     if (v){ const L = y1-y0, m = (x0+x1)/2; s += `<rect x="${m-45}" y="${y0}" width="40" height="${L*.55}" fill="#fff" ${DS}/><rect x="${m+5}" y="${y1-L*.55}" width="40" height="${L*.55}" fill="#fff" ${DS}/>`; }
     else { const L = x1-x0, m = (y0+y1)/2; s += `<rect x="${x0}" y="${m-45}" width="${L*.55}" height="40" fill="#fff" ${DS}/><rect x="${x1-L*.55}" y="${m+5}" width="${L*.55}" height="40" fill="#fff" ${DS}/>`; }
   });
-  // 入户标识
-  s += `<path d="M3350 8755H4350M4150 8600L4400 8755L4150 8910" fill="none" stroke="#b5653a" stroke-width="2" vector-effect="non-scaling-stroke"/>
-        <text x="3380" y="8600" font-size="200" fill="#b5653a">${tr('入户','Entry')}</text>`;
+  // 入户标识同样来自户型定义：JSON / 图片户型没有这个字段就不画
+  if (ENTRY_MARK?.path) {
+    s += `<path d="${ENTRY_MARK.path}" fill="none" stroke="#b5653a" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+    if (Array.isArray(ENTRY_MARK.text)) {
+      s += `<text x="${ENTRY_MARK.text[0]}" y="${ENTRY_MARK.text[1]}" font-size="200" fill="#b5653a">${tr('入户','Entry')}</text>`;
+    }
+  }
   $('#gOpen').innerHTML = s;
 }
 
@@ -203,11 +231,9 @@ function renderDims(){
     return s;
   };
   const g = $('#gDims');
-  g.innerHTML =
-    chain(true,-750,0,[1580,240,2760,240,1540,240,3670]) + chain(true,-1250,0,[10270]) +
-    chain(true,11350,0,[2180,240,2160,240,5450,240,1340]) + chain(true,11850,0,[11850]) +
-    chain(false,-800,0,[3370,1580,240,2770,240,2360]) + chain(false,-1300,0,[10560]) +
-    chain(false,12750,0,[3370,240,2760,240,3950]) + chain(false,13250,0,[10560]);
+  /* 尺寸链来自户型定义（内置三室与图片户型共用这一条路径）。
+   * 旧版把八条链写死在这里，切到别的户型时会把三室两厅的尺寸标注画到别人家。 */
+  g.innerHTML = (DIM_CHAINS ?? []).map(([horiz, at, start, segs]) => chain(horiz, at, start, segs)).join('');
   g.setAttribute('display', ui.layers.dims ? 'inline' : 'none');
 }
 
@@ -257,6 +283,31 @@ function renderSel(){
     s += `<polygon points="${r.poly.map(p=>p.join(',')).join(' ')}" fill="rgba(181,101,58,.08)" stroke="#b5653a" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
   }
   $('#gSel').innerHTML = s;
+}
+
+/* ---- 户型图底图 ---------------------------------------------------
+ * 叠在 SVG 最上层、半透明、不吃指针事件。图片原点就是户型坐标原点，
+ * 显示宽度 = 图片像素 × mmPerPx，因此描框生成的房间天然与底图对齐。
+ * dataUrl 只接受 data:image/*;base64，避免把任意字符串塞进 SVG 属性。 */
+function sanitizeBackdrop(raw){
+  if (!raw || typeof raw !== 'object') return null;
+  const { dataUrl, width, height, mmPerPx } = raw;
+  if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,/i.test(dataUrl)) return null;
+  if (![width, height, mmPerPx].every(v => Number(v) > 0)) return null;
+  const op = Number(raw.opacity);
+  return {
+    dataUrl, width: Number(width), height: Number(height), mmPerPx: Number(mmPerPx),
+    x: Number(raw.x) || 0, y: Number(raw.y) || 0,
+    opacity: Number.isFinite(op) ? Math.max(0, Math.min(1, op)) : .38,
+    visible: raw.visible !== false,
+  };
+}
+function renderBackdrop(){
+  const g = $('#gBackdrop');
+  if (!g) return;
+  const b = ui.backdrop;
+  if (!b || !b.visible){ g.innerHTML = ''; return; }
+  g.innerHTML = `<image href="${b.dataUrl}" x="${b.x}" y="${b.y}" width="${Math.round(b.width*b.mmPerPx)}" height="${Math.round(b.height*b.mmPerPx)}" opacity="${b.opacity}" preserveAspectRatio="none"/>`;
 }
 
 function renderAll(){
@@ -340,7 +391,7 @@ function overviewPanel(){
 function bindOverview(){
   document.querySelectorAll('#panel tr[data-room]').forEach(tr => tr.onclick = () => { select({kind:'room', id:tr.dataset.room}); if (is3D()) window.View3D.flyToRoom(tr.dataset.room); });
   $('#clearMeasure').onclick = () => state.measures.length && mutate(() => state.measures = []);
-  $('#clearFurn').onclick = clearLayout;
+  $('#clearFurn').onclick = () => clearLayout(true);
 }
 
 // 底部浮动工具条：触屏没有键盘，旋转 / 复制 / 删除都放在这里
@@ -360,10 +411,12 @@ function renderFab(){
   })[b.dataset.a]());
 }
 
-function clearLayout(){
+/* ask=false 供 CORE_API.clearFurniture 使用：确认对话框属于 UI 按钮，
+ * 自动化（Skill / CDP / 玩法面板）不应该被 confirm 卡住。撤销始终可用。 */
+function clearLayout(ask = true){
   const n = state.furniture.length;
   if (!n) return toast(tr('当前没有布置任何家具', 'There is no furniture to clear'));
-  if (!confirm(tr(`确定清空全部 ${n} 件家具 / 家电吗？\n墙体、地面材料和测量线会保留，可点「撤销」恢复。`, `Remove all ${n} furniture / appliance items?\nWalls, flooring and measurements are kept. You can Undo this.`))) return;
+  if (ask && !confirm(tr(`确定清空全部 ${n} 件家具 / 家电吗？\n墙体、地面材料和测量线会保留，可点「撤销」恢复。`, `Remove all ${n} furniture / appliance items?\nWalls, flooring and measurements are kept. You can Undo this.`))) return;
   ui.sel = null; mutate(() => state.furniture = []);
   toast(tr('已清空布置，可点「撤销」恢复', 'Layout cleared — Undo to restore'));
 }
@@ -454,6 +507,9 @@ function furnPanel(f){
       <label>${tr('中心','Center')} Y (mm)<input type="number" id="fY" value="${Math.round(f.cy)}" step="10"></label>
       <label>${tr('旋转','Rotation')} (°)<input type="number" id="fR" value="${f.rot}" step="15"></label>
       <label>${tr('颜色','Color')}<input type="color" id="fC" value="${f.color}"></label>
+      <div class="full swatch-row" role="group" aria-label="${tr('常用家具色','Common furniture colours')}">
+        ${FABRIC_SWATCHES.map(c => `<button class="sw${sameHex(c, f.color) ? ' on' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('')}
+      </div>
     </div>
     <div class="muted" style="margin-top:8px">${tr('占地面积','Footprint')} ${fmt(f.w*f.d/1e6)} m²</div>
     <div class="actions">
@@ -471,6 +527,8 @@ function bindFurnPanel(f){
   num('#fD', (g,v) => g.d = Math.max(50, Math.round(v)));
   num('#fX', (g,v) => g.cx = v); num('#fY', (g,v) => g.cy = v); num('#fR', (g,v) => g.rot = norm(v));
   $('#fC').onchange = e => upd(g => g.color = e.target.value);
+  /* 快捷色板：属性面板里手点取色器太慢，换面料应该是「点一下就变」 */
+  document.querySelectorAll('.swatch-row .sw').forEach(b => b.onclick = () => upd(g => g.color = b.dataset.color));
   $('#aRot').onclick = () => rotateSel(90);
   $('#aDup').onclick = duplicateSel;
   $('#aDel').onclick = deleteSel;
@@ -480,10 +538,22 @@ function bindFurnPanel(f){
 }
 
 /* ======================= 操作 ======================= */
-function select(sel){ ui.sel = sel; renderSel(); renderPanel(); }
+function select(sel){
+  ui.sel = sel; renderSel(); renderPanel();
+  /* 选中家具 / 房间时把属性面板带进视野。右侧首屏排的是挑战卡与户型入口，
+   * 属性面板在下面 —— 不滚动的话用户会以为「点了没反应」。 */
+  if (sel) requestAnimationFrame(() => $('#panel')?.scrollIntoView({block:'nearest', behavior:'smooth'}));
+}
 /* 选中时给 body 打个标记：CSS 用它把操作坞上移，避免 toast / FAB / 操作坞三者重叠 */
 function syncFabFlag(){ document.body.classList.toggle('fab-open', $('#fab').classList.contains('show')); }
 function rotateSel(d){ if (ui.sel?.kind==='furn') mutate(() => { const f = getF(ui.sel.id); f.rot = norm(f.rot + d); }); }
+/* 换面料 / 换颜色：3D 家具浮动条与 2D 属性面板共用。
+ * 走 mutate() → 一次撤销可回退，和旋转 / 复制同一套语义。 */
+function recolorSel(color){
+  if (ui.sel?.kind !== 'furn' || !color) return null;
+  mutate(() => { const f = getF(ui.sel.id); if (f) f.color = color; });
+  return color;
+}
 function deleteSel(){ if (ui.sel?.kind==='furn'){ const id = ui.sel.id; ui.sel = null; mutate(() => state.furniture = state.furniture.filter(f => f.id !== id)); } }
 function duplicateSel(){
   if (ui.sel?.kind !== 'furn') return;
@@ -882,22 +952,58 @@ function exportPNG(){
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
 }
 
+/* 3D 模型导出：墙体 + 门窗 + 家具，单位米。菜单里只在 3D 段出现，
+ * 2D 下点不到；自动化调用走 CORE_API.modelFile() 拿 blob 自己处理。 */
+async function exportModel(format){
+  const btn = document.querySelector(`[data-model="${format}"]`);
+  if (btn?.disabled) return;
+  if (btn) btn.disabled = true;
+  try {
+    toast(tr('正在打包模型…', 'Packing the model…'));
+    const { blob, name, stats } = await window.View3D.modelFile(format);
+    download(name, blob);
+    toast(tr(`已导出 ${name} · ${stats.triangles} 个三角面 · ${(blob.size / 1048576).toFixed(1)} MB`,
+             `Exported ${name} · ${stats.triangles} triangles · ${(blob.size / 1048576).toFixed(1)} MB`));
+  } catch (err){
+    toast(tr('导出失败：', 'Export failed: ') + (err?.message || err));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 /* ======================= 杂项 ======================= */
 let toastT;
 function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
 
 /* ======================= 2D / 3D 切换 ======================= */
-let viewMode = '2d', switching = false;
+let viewMode = '2d', switching = false, pendingView = null;
 const is3D = () => viewMode === '3d';
 const TIPS = () => COARSE
   ? {'2d':tr('点或拖动家具库添加 · 单指拖动平移 · 双指缩放 · 选中家具后底部工具条可旋转 / 复制 / 删除', 'Tap or drag from the library · 1 finger pans · pinch zooms · bottom bar rotates / duplicates / deletes'),
      '3d':tr('单指旋转 · 双指缩放 / 平移 · 点家具或地面编辑 · 点门开关', '1 finger orbits · 2 fingers zoom / pan · tap furniture or floor to edit · tap doors to open')}
   : {'2d':tr('拖动左侧家具到平面图 · 滚轮缩放 · 拖动空白处平移 · T 切换 3D', 'Drag furniture onto the plan · scroll to zoom · drag empty space to pan · T for 3D'),
      '3d':tr('3D 场景与平面方案实时同步 · 右侧面板修改会立即生效 · T 返回 2D', '3D stays in sync with the plan · panel edits apply instantly · T for 2D')};
+/* 2D/3D 切换可能耗时几百毫秒到几秒（软件渲染更久）。没有可见反馈时，
+   空白画布会被当成「卡死了」——这层提示就是给那几秒一个交代。 */
+function showBusy(msg){
+  const veil = $('#busyVeil');
+  if (!veil || !msg) return;
+  const text = $('#busyText');
+  if (text) text.textContent = msg;
+  veil.hidden = false;
+}
+function hideBusy(){ const veil = $('#busyVeil'); if (veil) veil.hidden = true; }
+
 async function setView(m){
-  if (m === viewMode || switching) return;
-  if (!window.View3D) return toast(tr('3D 引擎仍在加载或加载失败（需要联网加载 three.js）', '3D engine is still loading or failed to load (three.js needs a network connection)'));
+  /* 3D 初始化（尤其软件渲染）可能要几秒。切换期间的点击不能直接丢掉，
+     否则用户点「3D」后马上点「2D」会看起来没反应；记住最后一次意图，结束后补上。 */
+  if (switching) { pendingView = m; return; }
+  if (m === viewMode) { pendingView = null; return; }
+  if (!window.View3D) return toast(tr('3D 引擎还在加载或已失败，请刷新页面重试', 'The 3D engine is still loading or failed to load — refresh and try again'));
   switching = true; document.body.classList.add('busy');
+  showBusy(m === '3d'
+    ? tr('正在准备 3D 场景…（首次会久一点）', 'Preparing the 3D scene… (the first time takes longer)')
+    : tr('正在返回平面图…', 'Back to the 2D plan…'));
   const from = viewMode;
   viewMode = m;
   try {
@@ -914,7 +1020,8 @@ async function setView(m){
      * 恢复原来的视图模式、清掉 m3d / busy，否则整个界面会永久失去响应。 */
     viewMode = from;
     document.body.classList.remove('m3d', 'busy');
-    switching = false;
+    switching = false; pendingView = null;
+    hideBusy();
     $('#tip').textContent = TIPS()[from];
     console.warn('[floorplan] 3D unavailable:', err);
     toast(tr('此设备无法启用 3D（WebGL 不可用），已返回平面图', '3D is unavailable on this device (WebGL disabled) — staying in 2D'));
@@ -922,6 +1029,13 @@ async function setView(m){
   }
   $('#tip').textContent = TIPS()[m];
   switching = false; document.body.classList.remove('busy');
+  hideBusy();
+  if (pendingView && pendingView !== viewMode) {
+    const next = pendingView;
+    pendingView = null;
+    return setView(next);
+  }
+  pendingView = null;
 }
 document.querySelectorAll('.menu-pop .btn').forEach(b => b.addEventListener('click', () => { if (b.closest('details')) b.closest('details').open = false; }));
 document.querySelectorAll('#viewSeg .btn').forEach(b => b.onclick = () => setView(b.dataset.view));
@@ -968,7 +1082,7 @@ $('#fit').onclick = fitView;
 $('#s60').onclick = () => { setRatio(60); toast(tr('已按 1:60 显示（与原始户型图同比例）', 'Showing at 1:60 (same scale as the original plan)')); };
 $('#s100').onclick = () => setRatio(100);
 $('#undo').onclick = undo; $('#redo').onclick = redo;
-$('#clearAll').onclick = clearLayout;
+$('#clearAll').onclick = () => clearLayout(true);
 
 /* 全屏：标准 API + Safari（iPad）的 webkit 前缀版本 */
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -1010,13 +1124,29 @@ new ResizeObserver(syncHeaderHeight).observe($('header'));
 addEventListener('orientationchange', () => setTimeout(syncHeaderHeight, 100));
 addEventListener('resize', syncHeaderHeight);
 $('#exportPng').onclick = exportPNG;
-$('#exportJson').onclick = () => download(tr('户型装修方案', 'floor-plan-design') + '.json', new Blob([JSON.stringify(state, null, 2)], {type:'application/json'}));
+/* 3D 模型导出按钮（「更多 → 文件 › 3D 模型」，只在 3D 显示） */
+document.querySelectorAll('[data-model]').forEach(btn => { btn.onclick = () => exportModel(btn.dataset.model); });
+$('#exportJson').onclick = () => {
+  /* 图片生成的户型必须连 spec 一起导出：否则别人导入时 fixState 会把房间
+   * 回落成内置三室两厅，家具全跑到别人家。普通户型保持旧的扁平格式不变。 */
+  const spec = photoSpecs.get(plan.id);
+  const payload = spec ? { __plan: spec, snapshot: state, backdrop: ui.backdrop } : state;
+  download(tr('户型装修方案', 'floor-plan-design') + '.json',
+    new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'}));
+};
 $('#importJson').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = e => {
   const file = e.target.files[0]; if (!file) return;
   file.text().then(txt => {
-    try { const s = JSON.parse(txt); if (!Array.isArray(s.furniture)) throw 0; replace(s); ui.sel = null; renderAll(); toast(tr('方案已导入', 'Plan imported')); }
-    catch(err){ toast(tr('文件格式不正确', 'Invalid file format')); }
+    try {
+      const s = JSON.parse(txt);
+      if (s?.__plan) {
+        CORE_API.applyBundle(s);
+        toast(tr('户型图方案已导入', 'Image plan imported'));
+      } else if (Array.isArray(s.furniture)) {
+        replace(s); ui.sel = null; renderAll(); toast(tr('方案已导入', 'Plan imported'));
+      } else throw 0;
+    } catch(err){ toast(tr('文件格式不正确', 'Invalid file format')); }
   });
   e.target.value = '';
 };
@@ -1088,6 +1218,8 @@ const CORE_API = Object.freeze({
       renderAll();
     },
     getMetrics: () => {
+      /* 玩法指标与挑战评分共用一次体检结果，避免规则算两遍后对不上 */
+      const report = inspectPlan({ state, plan });
       const roomFurniture = Object.fromEntries(ROOMS.filter(r => r.counted !== false).map(r => {
         return [r.id, state.furniture.filter(f => pointInPoly([f.cx, f.cy], r.poly)).length];
       }));
@@ -1102,21 +1234,10 @@ const CORE_API = Object.freeze({
         const w = WALLS[+id.slice(1)];
         return sum + (w ? Math.max(w[2] - w[0], w[3] - w[1]) : 0);
       }, 0) / 1000;
-      let overlapCount = 0;
-      const overlaps = (a, b) => {
-        const axes = [a.rot ?? 0, (a.rot ?? 0) + 90, b.rot ?? 0, (b.rot ?? 0) + 90].map(deg => [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
-        const delta = [b.cx - a.cx, b.cy - a.cy];
-        return axes.every(([x,y]) => {
-          const distance = Math.abs(delta[0] * x + delta[1] * y);
-          const projection = item => Math.abs(Math.cos(((item.rot ?? 0) - Math.atan2(y,x) * 180 / Math.PI) * Math.PI / 180)) * item.w / 2
-            + Math.abs(Math.sin(((item.rot ?? 0) - Math.atan2(y,x) * 180 / Math.PI) * Math.PI / 180)) * item.d / 2;
-          return distance < projection(a) + projection(b) - 10;
-        });
-      };
-      for (let i = 0; i < state.furniture.length; i++) for (let j = i + 1; j < state.furniture.length; j++) {
-        const a = state.furniture[i], b = state.furniture[j];
-        if (a.type !== 'rug' && b.type !== 'rug' && overlaps(a, b)) overlapCount++;
-      }
+      /* 重叠数直接取体检报告，避免这里再写一份 SAT 判定：
+       * 旧版两份规则会把「水槽嵌在橱柜台面里」算成相撞，体检说 0、挑战却说 2。
+       * 现在地毯可叠 / 嵌入式组合豁免等规则只在 play.mjs 定义一次。 */
+      const overlapCount = report.stats.byRule.overlap ?? 0;
       const furnishedRooms = Object.values(roomFurniture).filter(Boolean).length;
       return {
         furnitureCount: state.furniture.length,
@@ -1129,16 +1250,110 @@ const CORE_API = Object.freeze({
         flooringCost: Math.round(flooringCost),
         demolishedMeters: Math.round(demolishedMeters * 10) / 10,
         measureCount: state.measures.length,
+        /* 设计体检：挑战「零瑕疵交付」用这些指标，玩法面板用 core.inspect() 取完整清单 */
+        inspectScore: report.score,
+        inspectionGrade: report.grade,
+        criticalIssues: report.stats.errors,
+        issueCount: report.issues.length,
       };
     },
     /* 编辑操作（替代外部直接 mutate） */
+    setView: mode => setView(mode),
+    is3D,
     addFurniture(type, cx, cy, overrides = {}) { return addItem(furnitureEntry(type), cx, cy, overrides); },
     removeSelected: deleteSel,
     rotateSelected: rotateSel,
+    recolorSelected: recolorSel,
     duplicateSelected: duplicateSel,
     undo, redo,
-    clearFurniture: clearLayout,
+    clearFurniture: () => clearLayout(false),   // API 不弹确认，UI 按钮才问
     resetToDefault: () => { replace(plan.defaultState()); ui.sel = null; renderAll(); },
+
+    /* ---- 设计玩法 -------------------------------------------------
+     * 规则全在 @floorplan/design-domain/play（纯函数），服务端 /api/play
+     * 与这里是同一份实现。所有写操作统一走 replace()，一次撤销即可回退。 */
+    inspect: () => inspectPlan({ state, plan }),
+    listStyles,
+    applyStyle: styleId => {
+      if (!getStyle(styleId)) throw new Error(`unknown style: ${styleId}`);
+      replace(applyStyleDomain(state, styleId));
+      ui.sel = null; renderAll();
+      return styleId;
+    },
+    autoLayout: styleId => {
+      replace(autoLayoutDomain(plan, { styleId: styleId ?? null }));
+      ui.sel = null; renderAll();
+      return state.furniture.length;
+    },
+    fixIssues: () => {
+      const result = fixIssuesDomain(state, plan);
+      replace(result.state);
+      ui.sel = null; renderAll();
+      return { fixed: result.fixed, remaining: result.remaining, improved: result.improved, score: result.after.score };
+    },
+    /** 体检查到问题时点击定位：把 2D 视图平移到该家具并选中它 */
+    focusFurniture: id => {
+      const f = getF(id);
+      if (!f) return false;
+      const v = viewCtl.get(), W = svg.clientWidth, H = svg.clientHeight;
+      v.x0 = f.cx - W / v.s / 2;
+      v.y0 = f.cy - H / v.s / 2;
+      applyView();
+      select({ kind: 'furn', id });
+      return true;
+    },
+
+    /* ---- 图片户型：一张图 → 可编辑方案 ------------------------------
+     * spec 由「图片工作台」描框或 Agent 读图产出，规则在
+     * @floorplan/design-domain/photo-plan，浏览器 / CLI / 服务端同源。 */
+    setBackdrop: raw => {
+      ui.backdrop = sanitizeBackdrop(raw);
+      if (ui.backdrop) photoBackdrops.set(plan.id, ui.backdrop);
+      else photoBackdrops.delete(plan.id);
+      renderBackdrop();
+      return ui.backdrop ? { ...ui.backdrop } : null;
+    },
+    getBackdrop: () => (ui.backdrop ? { ...ui.backdrop } : null),
+    registerPlanFromSpec: spec => {
+      const definition = buildPlanFromSpec(spec);
+      /* 同名 spec 二次生成时必须覆盖旧定义，否则 activatePlan 拿到的还是上一版房间 */
+      upsertPlan(definition);
+      photoSpecs.set(definition.meta.id, spec);
+      /* force: 同 id 也要重新绑定几何常量 + 重置为空房间 */
+      switchPlan(definition.meta.id, { force: true });
+      return { id: definition.meta.id, summary: planSummary(definition) };
+    },
+    /** 带户型定义的方案包：先注册/切换户型，再写入快照，避免 fixState 把房间回落成内置三室 */
+    applyBundle: bundle => {
+      if (!bundle || !Array.isArray(bundle.snapshot?.furniture)) throw new TypeError('Invalid plan bundle');
+      if (bundle.__plan) {
+        const definition = buildPlanFromSpec(bundle.__plan);
+        upsertPlan(definition);
+        photoSpecs.set(definition.meta.id, bundle.__plan);
+        switchPlan(definition.meta.id, { force: true });
+      }
+      if (bundle.backdrop) {
+        ui.backdrop = sanitizeBackdrop(bundle.backdrop);
+        if (ui.backdrop) photoBackdrops.set(plan.id, ui.backdrop);
+        renderBackdrop();
+      }
+      replace(bundle.snapshot);
+      ui.sel = null; renderAll();
+      return plan.id;
+    },
+    getPhotoSpec: id => photoSpecs.get(id ?? plan.id) ?? null,
+
+    /* ---- 3D 模型导出 ------------------------------------------------
+     * 返回 {blob, name, stats} 而不直接下载：菜单负责存盘，自动化
+     * （CDP / Skill）拿 blob 校验大小与魔数，两边共用同一条管线。
+     * 只在 3D 场景就绪后可用（View3D 懒初始化，未进过 3D 会抛错）。 */
+    modelFile: format => {
+      if (!window.View3D?.modelFile) throw new Error(tr('3D 场景未就绪', '3D scene is not ready'));
+      return window.View3D.modelFile(format);
+    },
+    modelStats: () => window.View3D?.modelStats?.() ?? null,
+    modelFormats: () => window.View3D?.formats ?? [],
+
     /* 环境 */
     getLanguage: () => i18n.get(),
     setLanguage: setLang,
@@ -1181,6 +1396,8 @@ window.FloorplanCore = Object.freeze({
 });
 
 i18n.apply(document); syncFullscreen();
+/* 参数化家具（零件程序）先登记，再建家具库，否则第一次打开抽屉里没有它们 */
+registerSampleParts(core_plugin.registerFurnitureType);
 buildDefs(); buildLib(); renderOpenings(); renderDims();
 $('#tip').textContent = TIPS()['2d'];
 fitView(); renderAll();

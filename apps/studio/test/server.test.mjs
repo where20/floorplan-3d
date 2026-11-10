@@ -4,6 +4,7 @@ import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createAppServer } from '../src/server/server.mjs';
+import { defaultState } from '@floorplan/design-domain/plan';
 
 const snapshot = { furniture: [], rooms: { living: { name: '客厅', mat: 'wood' } }, demolished: [], measures: [] };
 
@@ -24,7 +25,13 @@ async function withServer(t, { dataFile, plans = [] } = {}) {
     const r = await fetch(`${base}${p}`);
     return { status: r.status, body: await r.json() };
   };
-  return { base, get };
+  const post = async (p, body) => {
+    const r = await fetch(`${base}${p}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  return { base, get, post };
 }
 
 test('HTTP API exposes health, challenges and project persistence', async t => {
@@ -37,7 +44,8 @@ test('HTTP API exposes health, challenges and project persistence', async t => {
   assert.ok(health.body.plans >= 1, 'health 应报告已注册户型数');
 
   const challenges = await get('/api/challenges');
-  assert.equal(challenges.body.challenges.length, 3);
+  assert.ok(challenges.body.challenges.length >= 6, '挑战应包含原有 3 关 + 玩法扩展关');
+  assert.ok(challenges.body.challenges.some(c => c.id === 'flawless'));
 
   const createdResponse = await fetch(`${base}/api/projects`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'API 测试', snapshot }),
@@ -227,4 +235,94 @@ test('目录穿越 / 敏感文件不外泄', async t => {
     assert.ok(res.status === 404 || res.status === 400, `${attack} 应被拒绝，实际 ${res.status}`);
     assert.ok(!leaks.some(k => text.includes(k)), `${attack} 泄漏了内容`);
   }
+});
+
+/* ---------------- 设计玩法 API（Agent / Skill 的入口） ---------------- */
+
+test('GET /api/play/styles 返回 9 套风格', async t => {
+  const { get } = await withServer(t);
+  const res = await get('/api/play/styles');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.styles.length, 9);
+  assert.ok(res.body.styles.every(s => s.id && s.name && s.swatches.length === 3));
+});
+
+test('POST /api/play 驱动 inspect / style / auto / fix / report', async t => {
+  const { post } = await withServer(t);
+  const state = defaultState('three-bedroom');
+
+  const inspected = await post('/api/play', { action: 'inspect', state });
+  assert.equal(inspected.status, 200);
+  const report = inspected.body.report;
+  assert.ok(report.score >= 0 && report.score <= 100);
+  assert.ok(Array.isArray(report.issues));
+
+  const styled = await post('/api/play', { action: 'style', state, styleId: 'nordic' });
+  assert.equal(styled.status, 200);
+  assert.equal(styled.body.state.styleId, 'nordic');
+  assert.deepEqual(
+    styled.body.state.furniture.map(f => [f.cx, f.cy, f.w, f.d]),
+    state.furniture.map(f => [f.cx, f.cy, f.w, f.d]),
+    '换风格不能动位置与尺寸');
+  assert.notEqual(styled.body.state.furniture[0].color, state.furniture[0].color);
+
+  const auto = await post('/api/play', { action: 'auto', planId: 'three-bedroom', styleId: 'cream' });
+  assert.equal(auto.status, 200);
+  assert.ok(auto.body.state.furniture.length >= 20);
+  assert.equal(auto.body.state.planId, 'three-bedroom');
+  const autoReport = await post('/api/play', { action: 'inspect', state: auto.body.state });
+  assert.ok(autoReport.body.report.score >= 90, `自动布置应接近零瑕疵，实际 ${autoReport.body.report.score}`);
+
+  const fixed = await post('/api/play', { action: 'fix', state });
+  assert.equal(fixed.status, 200);
+  assert.ok(fixed.body.after.score >= fixed.body.before.score);
+
+  const combined = await post('/api/play', { action: 'report', state });
+  assert.equal(combined.status, 200);
+  assert.equal(combined.body.styles.length, 9);
+  assert.ok(combined.body.challenges.length >= 6);
+});
+
+test('POST /api/play 对非法入参返回明确的 4xx', async t => {
+  const { post } = await withServer(t);
+  const state = defaultState('three-bedroom');
+  assert.equal((await post('/api/play', { action: 'nope', state })).status, 400);
+  assert.equal((await post('/api/play', { action: 'style', state, styleId: 'nope' })).status, 422);
+  assert.equal((await post('/api/play', { action: 'inspect', state: {} })).status, 422);
+  assert.equal((await post('/api/play', { action: 'auto', planId: 'nope' })).status, 404);
+});
+
+test('POST /api/play from-spec：图片描述现算户型并产出方案包', async t => {
+  const { post } = await withServer(t);
+  const spec = {
+    id: 'photo-http-demo', name: '图片户型', unit: 'px', mmPerPx: 20,
+    rooms: [
+      { name: '客厅', rect: [100, 80, 400, 300], mat: 'wood' },
+      { name: '主卧', rect: [400, 80, 680, 300], mat: 'wood' },
+    ],
+    backdrop: { width: 760, height: 540, mmPerPx: 20 },
+  };
+  const res = await post('/api/play', { action: 'from-spec', spec, styleId: 'cream' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.summary.rooms, 2);
+  assert.equal(res.body.plan.meta.id, 'photo-http-demo');
+  assert.deepEqual(res.body.plan.defaultFurniture, [], '图片户型不能继承三室两厅家具');
+  assert.ok(res.body.state.furniture.length > 0);
+  assert.equal(res.body.state.styleId, 'cream');
+  assert.ok(res.body.report.score >= 90);
+  assert.equal(res.body.bundle.__plan.id, 'photo-http-demo');
+  assert.equal(res.body.bundle.snapshot.planId, 'photo-http-demo');
+});
+
+test('POST /api/play from-spec：坏 spec 返回 4xx 而不是 500', async t => {
+  const { post } = await withServer(t);
+  const bad = await post('/api/play', { action: 'from-spec', spec: { unit: 'px', rooms: [] } });
+  assert.equal(bad.status, 422);
+  assert.equal(bad.body.error, 'invalid_request');
+  const badStyle = await post('/api/play', {
+    action: 'from-spec',
+    spec: { unit: 'mm', rooms: [{ name: 'A', rect: [0, 0, 3000, 4000] }] },
+    styleId: 'nope',
+  });
+  assert.equal(badStyle.status, 400);
 });

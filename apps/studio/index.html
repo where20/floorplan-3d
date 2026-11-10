@@ -8,15 +8,19 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#fffdf9">
 <title>全屋平面图工坊</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/src/client/styles.css">
 <script type="importmap">
 {"imports":{
-  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "three":"/vendor/three/build/three.module.js",
+  "three/addons/":"/vendor/three/examples/jsm/",
   "@floorplan/design-domain":"/pkg/design-domain/src/index.mjs",
   "@floorplan/design-domain/plan":"/pkg/design-domain/src/plan/index.mjs",
   "@floorplan/design-domain/plan/library":"/pkg/design-domain/src/plan/library.mjs",
   "@floorplan/design-domain/challenges":"/pkg/design-domain/src/challenges.mjs",
+  "@floorplan/design-domain/play":"/pkg/design-domain/src/play.mjs",
+  "@floorplan/design-domain/photo-plan":"/pkg/design-domain/src/photo-plan.mjs",
+  "@floorplan/design-domain/photo-vision":"/pkg/design-domain/src/photo-vision.mjs",
   "@floorplan/design-domain/":"/pkg/design-domain/src/"
 }}
 </script>
@@ -34,6 +38,8 @@
       <button class="btn" data-view="2d" data-en="2D Plan">2D 平面</button>
       <button class="btn" data-view="3d" data-en="3D Scene">3D 场景</button>
     </div>
+    <!-- 第一屏唯一的「炫耀点」：不管当前在 2D 还是 3D，一下就到效果图 -->
+    <button class="btn primary quick-shot" id="quickShot" title="直接进入 3D 效果图并收起界面 (C)" data-en-title="Jump into the 3D render, UI hidden (C)">📷 <span data-en="Render">出片</span></button>
     <div class="spacer"></div>
 
     <!-- 低频操作集中到这里：桌面端是一个下拉弹层，窄屏是一个底部上拉的浮层。
@@ -83,6 +89,18 @@
             <button class="btn" id="exportJson" data-en="Export plan JSON">导出方案 JSON</button>
             <button class="btn" id="importJson" data-en="Import plan">导入方案</button>
           </div>
+          <!-- 3D 模型交付：墙体 + 门窗 + 家具，1 单位 = 1 米 -->
+          <div class="menu-sec only3d">
+            <small class="muted" data-en="3D model · walls + furniture">3D 模型 · 含墙体与家具</small>
+            <div class="grp sheet-row">
+              <button class="btn" data-model="glb" title="GLB：保留材质与零件层级，浏览器 / 引擎 / Blender 通用" data-en-title="GLB: materials and part hierarchy, for web, engines and Blender" data-en=".glb">.glb</button>
+              <button class="btn" data-model="obj" title="OBJ：纯网格，SketchUp / 3ds Max / Blender 直接打开" data-en-title="OBJ: plain mesh, opens in SketchUp, 3ds Max, Blender" data-en=".obj">.obj</button>
+              <button class="btn" data-model="stl" title="STL：二进制三角面，切片与 3D 打印" data-en-title="STL: binary triangles, for slicers and 3D printing" data-en=".stl">.stl</button>
+            </div>
+          </div>
+          <div class="grp sheet-row">
+            <button class="btn primary" id="openPhoto" data-en="🖼 Photo → floor plan">🖼 户型图转方案</button>
+          </div>
         </div>
         <div class="sheet-sec">
           <small class="muted" data-en="Other">其他</small>
@@ -102,6 +120,7 @@
       </div>
     </details>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
+    <input type="file" id="photoFile" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
   </header>
 
   <aside class="lib">
@@ -124,6 +143,8 @@
       <g id="gDims" pointer-events="none"></g>
       <g id="gMeasure" pointer-events="none"></g>
       <g id="gSel"></g>
+      <!-- 户型图底图：半透明叠在最上层，与描框生成的房间按 mm 坐标对齐 -->
+      <g id="gBackdrop" pointer-events="none"></g>
     </svg>
     <div id="view3d">
       <div id="walkOverlay"><div><h3 data-en="Walk mode">漫游模式</h3>
@@ -137,6 +158,8 @@
     </div>
     <div class="scalebar" id="scalebar"><span id="sbText">1 m</span><div class="bar" id="sbBar"></div></div>
     <div class="modehint" id="modehint"></div>
+    <!-- 2D/3D 切换要几百毫秒到几秒（软件渲染更久）。没有这层提示，画布空白会被当成卡死。 -->
+    <div id="busyVeil" hidden><span id="busyText"></span></div>
 
     <!-- 画布底部操作坞：窄屏常驻，宽屏隐藏（宽屏这些操作仍在工具面板 / 快捷键里）。
          顶栏只保留「切面板 / 2D-3D / 更多」，把整屏 27~34% 的高度还给图纸。 -->
@@ -164,6 +187,31 @@
       </div>
     </div>
 
+    <!-- 3D 场景条：机位 / 光线 / 出片。
+         夜景、日照、剖切墙、导出图片原本都藏在「更多」里，第一屏完全看不见，
+         给人的印象就是「只能看个斜视沙盒」。这里把最高频的三件事摆到画布上。 -->
+    <div id="sceneBar" aria-label="3D 场景">
+      <div class="sb-in">
+        <div class="sb-set" id="shotSet" role="group" aria-label="机位"></div>
+        <i class="sb-sep" aria-hidden="true"></i>
+        <div class="sb-set" id="moodSet" role="group" aria-label="光线"></div>
+        <button class="btn primary sb-cine" id="cineBtn" title="收起界面，用电影感镜头看这个家 (C)">📷 出片</button>
+      </div>
+    </div>
+
+    <!-- 选中家具的浮动操作条（3D 里点一下家具就出现） -->
+    <div id="furnBar" hidden></div>
+
+    <!-- 沉浸出片层：只有画面 + 角标 + 两个按钮 -->
+    <div id="cineHud" hidden>
+      <div class="cine-mark"><b>全屋平面图工坊</b><span id="cineMeta"></span></div>
+      <div class="cine-tools">
+        <button class="btn" id="cineSave" title="按 2 倍分辨率导出">保存图片</button>
+        <button class="btn" id="cineExit" title="Esc">退出</button>
+      </div>
+      <div class="cine-tip" id="cineTip">拖动可自由环视 · 滚轮缩放 · Esc 退出</div>
+    </div>
+
     <div id="fab"></div>
     <section id="welcome" class="welcome" hidden aria-labelledby="welcomeTitle">
       <div class="welcome-card"><span class="welcome-kicker">MAKE YOUR SPACE</span><button id="welcomeClose" class="welcome-close" aria-label="关闭">×</button>
@@ -187,6 +235,8 @@
 
 <script type="module" src="/src/client/editor.mjs"></script>
 <script type="module" src="/src/client/app-shell.js"></script>
+<script type="module" src="/src/client/play-panel.js"></script>
+<script type="module" src="/src/client/photo-plan.js"></script>
 <script type="module" src="/src/client/scene3d.js"></script>
 </body>
 </html>

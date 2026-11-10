@@ -24,6 +24,8 @@ tmp/
 # 环境变量
 .env
 .env.*
+# 但配置示例要入库：它只含变量名与占位符，没有任何密钥
+!.env.example
 
 # 本地服务端方案数据
 data/projects.json

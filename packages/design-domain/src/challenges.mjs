@@ -31,5 +31,35 @@ export const challenges = [
       { metric: 'flooringCost', op: 'lte', value: 36000, label: '地面预算不超过 ¥36,000' },
       { metric: 'overlapCount', op: 'eq', value: 0, label: '检查家具是否互相重叠' }
     ]
+  },
+  {
+    id: 'flawless',
+    name: '零瑕疵交付',
+    description: '按施工图的标准自查：不挡门、不重叠、越摆越顺手。',
+    goals: [
+      { metric: 'inspectScore', op: 'gte', value: 90, label: '设计体检达到 90 分（A 级）' },
+      { metric: 'criticalIssues', op: 'eq', value: 0, label: '没有挡门 / 重叠等硬伤' },
+      { metric: 'roomCoverage', op: 'gte', value: 70, label: '至少布置七成房间' }
+    ]
+  },
+  {
+    id: 'host',
+    name: '好客之家',
+    description: '每个房间都有位置，招待朋友也不显拥挤。',
+    goals: [
+      { metric: 'furnitureCount', op: 'between', value: [20, 42], label: '家具控制在 20–42 件' },
+      { metric: 'roomCoverage', op: 'gte', value: 90, label: '至少布置九成房间' },
+      { metric: 'overlapCount', op: 'eq', value: 0, label: '检查家具是否互相重叠' }
+    ]
+  },
+  {
+    id: 'renovate',
+    name: '结构改造家',
+    description: '拆掉该拆的隔墙，把预算留给真正住得舒服的地方。',
+    goals: [
+      { metric: 'demolishedMeters', op: 'gte', value: 1.5, label: '至少拆改 1.5 m 非承重墙' },
+      { metric: 'flooringCost', op: 'lte', value: 40000, label: '地面预算不超过 ¥40,000' },
+      { metric: 'roomCoverage', op: 'gte', value: 70, label: '至少布置七成房间' }
+    ]
   }
 ];

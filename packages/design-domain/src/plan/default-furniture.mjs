@@ -1,6 +1,6 @@
 import { typeColor } from './library.mjs';
 
-/* 默认布置（46 件）。
+/* 默认布置（47 件）。
  * uid 由调用方注入（客户端 / 服务端各自的 id 生成策略不同），保持本模块无副作用。 */
 export function buildDefaultFurniture(uid){
   const F = (type,name,cx,cy,w,d,rot=0,color) => ({id:uid(),type,name,cx,cy,w,d,rot,color:color||typeColor(type)});
@@ -26,7 +26,7 @@ export function buildDefaultFurniture(uid){
   F('chair','餐椅',4260,6320,450,480,90), F('chair','餐椅',4260,6980,450,480,90),
   F('cabinet','餐边柜',3500,7785,1600,350,180),
   // 客厅
-  F('rug','地毯',7600,8950,2600,1800), F('tvstand','电视柜',7600,6810,2400,400), F('sofa','三人沙发',7600,10110,3000,900,180),
+  F('rug','地毯',7600,8950,2600,1800), F('tvstand','电视柜',7600,6810,2400,400), F('tv','壁挂电视',7600,6670,1450,80,0), F('sofa','三人沙发',7600,10110,3000,900,180),
   F('coffeetable','茶几',7600,8900,1300,650), F('armchair','单人沙发',9500,8900,850,850,90),
   F('shoecab','鞋柜',4995,9900,1000,350,270), F('plant','绿植',9950,10250,500,500), F('plant','绿植',5250,7050,500,500),
   // 子女房

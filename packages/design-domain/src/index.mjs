@@ -1,6 +1,27 @@
 export { challenges } from './challenges.mjs';
 export * from './plan/index.mjs';
 
+/* 设计玩法：风格 / 自动布置 / 体检 / 一键修复。
+ * 单独一个子路径导出（@floorplan/design-domain/play），浏览器 importmap 与
+ * 服务端 Node 各自都能引用同一份纯函数，不让逻辑分叉。 */
+export {
+  STYLES, listStyles, getStyle, applyStyle, inspectPlan, fixIssues, autoLayout,
+  openingZones, ROOM_TEMPLATES, roomKind, catalogItem, UNDERLAY, TALL_TYPES,
+} from './play.mjs';
+
+/* 图片 → 户型：Agent 读图写 spec，这里把 spec 变成可注册的户型定义 */
+export {
+  buildPlanFromSpec, validateSpec, mmPerPixelFromReference, rectToPoly,
+  wallsFromRooms, dimChainsFromRooms, planSummary, WALL_THICKNESS,
+} from './photo-plan.mjs';
+
+/* 户型图自动识图：纯位图信号处理（灰度 / 最长暗游程 / 墙线峰值 / 边覆盖率），
+ * 零依赖不联网，浏览器工作台与 Node 单测共用。识别结果始终允许人工核对微调。 */
+export {
+  VISION_DEFAULTS, toGrayscale, otsuThreshold, longestDarkRun, bridgedDarkRun, linePeaks,
+  iou, estimateScale, detectRooms, roomsToSpec, ROOM_NAME_HINTS,
+} from './photo-vision.mjs';
+
 export function isValidSnapshot(snapshot) {
   return Boolean(
     snapshot

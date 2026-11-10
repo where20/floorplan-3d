@@ -4,7 +4,12 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProjectStore } from './project-store.mjs';
 import { loadPlansFromDir, listPlans, getPlan } from './plan-store.mjs';
-import { challenges, isValidSnapshot, MATS, LIB, NOLABEL } from '@floorplan/design-domain';
+import { readVisionConfig, publicVisionStatus, requestVision } from './vision.mjs';
+import {
+  challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
+  listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
+  buildPlanFromSpec, planSummary,
+} from '@floorplan/design-domain';
 
 const APP_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));   // apps/studio
 const ROOT = resolve(APP_ROOT, '../../');                                    // workspace 根
@@ -35,11 +40,14 @@ export async function createAppServer({ dataFile = DATA_FILE, plansDir = PLANS_D
       if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url, store);
       return await serveStatic(response, url.pathname);
     } catch (error) {
-      console.error(error);
       const status = error.statusCode ?? 500;
+      /* 4xx 是调用方入参问题（未知 action / 风格 / 户型），不该刷服务端错误栈。
+       * 上游服务（视觉模型）的错误带 exposeMessage：原因对排障有用，但仍不打栈。 */
+      const expose = Boolean(error.exposeMessage);
+      if (status >= 500 && !expose) console.error(error);
       sendJson(response, status, {
-        error: status >= 500 ? 'internal_error' : 'invalid_request',
-        message: status >= 500 ? '服务器处理请求失败' : error.message,
+        error: status >= 500 ? (expose ? 'upstream_error' : 'internal_error') : 'invalid_request',
+        message: status >= 500 && !expose ? '服务器处理请求失败' : error.message,
       });
     }
   });
@@ -64,6 +72,90 @@ async function handleApi(request, response, url, store) {
   }
   if (url.pathname === '/api/library' && method === 'GET') {
     return sendJson(response, 200, { mats: MATS, library: LIB, nolabel: NOLABEL });
+  }
+
+  /* ---- 可选 AI 精修（默认关闭，密钥只在服务端） ------------------------
+   * 前端先问 /api/vision/status：没配 key 就不显示按钮，自动识图仍离线可用。
+   * 配了才走 /api/vision，把图片交给 OpenAI 兼容的视觉模型换一份 spec。
+   *   GET  /api/vision/status → { configured, provider, label, model, hint }
+   *   POST /api/vision {image, width, height, totalWidthM} → { spec, provider, model }
+   * -------------------------------------------------------------------- */
+  if (url.pathname === '/api/vision/status' && method === 'GET') {
+    return sendJson(response, 200, publicVisionStatus(readVisionConfig()));
+  }
+  if (url.pathname === '/api/vision' && method === 'POST') {
+    const config = readVisionConfig();
+    if (!config.configured) {
+      /* 未配置不是内部错误，把「该设哪个环境变量」如实回给前端 */
+      const error = apiError(publicVisionStatus(config).hint, 503);
+      error.exposeMessage = true;
+      throw error;
+    }
+    const body = await readJsonBody(request);
+    const spec = await requestVision({
+      config,
+      image: body.image,
+      width: Number(body.width),
+      height: Number(body.height),
+      totalWidthM: Number(body.totalWidthM) || 8,
+    });
+    return sendJson(response, 200, { spec, provider: config.provider, model: config.model });
+  }
+
+  /* ---- 设计玩法 API --------------------------------------------------
+   * 与浏览器编辑器共用 packages/design-domain/src/play.mjs 的纯函数。
+   * Agent / Skill 不必打开浏览器，POST 一个 state 就能体检、换风格、
+   * 自动布置或一键修复；产出的 state 可直接经「导入方案」回到编辑器。
+   *   GET  /api/play/styles                    → 9 套风格元数据
+   *   POST /api/play  {action, state, planId, styleId, spec}
+   *        inspect / style / auto / fix / report / from-spec
+   *   from-spec 不需要已注册的户型：由图片描框 spec 现算户型 + 自动布置，
+   *   返回的 bundle 可被编辑器「导入方案」直接打开（与浏览器工作台同源）。
+   * -------------------------------------------------------------------- */
+  if (url.pathname === '/api/play/styles' && method === 'GET') {
+    return sendJson(response, 200, { styles: listStyles() });
+  }
+  if (url.pathname === '/api/play' && method === 'POST') {
+    const body = await readJsonBody(request);
+    if (body.action === 'from-spec') {
+      let definition;
+      try { definition = buildPlanFromSpec(body.spec); }
+      catch (error) { throw apiError(`invalid spec: ${error.message}`); }
+      const styleId = body.styleId ?? null;
+      if (styleId && !getStyle(styleId)) throw apiError(`unknown style: ${styleId}`, 400);
+      const furnished = autoLayout(definition, { styleId });
+      return sendJson(response, 200, {
+        plan: definition,
+        summary: planSummary(definition),
+        state: furnished,
+        report: inspectPlan({ state: furnished, plan: definition }),
+        bundle: { __plan: body.spec, snapshot: furnished, backdrop: body.backdrop ?? null },
+      });
+    }
+    const planId = body.planId ?? body.state?.planId ?? DEFAULT_PLAN_ID;
+    const plan = getPlan(planId);
+    if (!plan) throw apiError(`unknown plan: ${planId}`, 404);
+    if (['inspect', 'fix', 'style', 'report'].includes(body.action)) validateSnapshot(body.state);
+    if (body.styleId && !getStyle(body.styleId)) throw apiError(`unknown style: ${body.styleId}`);
+
+    switch (body.action) {
+      case 'inspect':
+        return sendJson(response, 200, { report: inspectPlan({ state: body.state, plan }) });
+      case 'style':
+        return sendJson(response, 200, { state: applyStyle(body.state, body.styleId) });
+      case 'auto':
+        return sendJson(response, 200, { state: autoLayout(plan, { styleId: body.styleId ?? null }) });
+      case 'fix':
+        return sendJson(response, 200, fixIssues(body.state, plan));
+      case 'report':
+        return sendJson(response, 200, {
+          report: inspectPlan({ state: body.state, plan }),
+          styles: listStyles(),
+          challenges,
+        });
+      default:
+        throw apiError(`unknown action: ${body.action ?? '(missing)'}`, 400);
+    }
   }
 
   // ---- 方案 CRUD ----
@@ -121,6 +213,11 @@ function validateSnapshot(snapshot) {
     error.statusCode = 422;
     throw error;
   }
+}
+
+/** 客户端错误：外层 catch 会按 statusCode 原样回传 message */
+function apiError(message, statusCode = 422) {
+  return Object.assign(new Error(message), { statusCode });
 }
 
 /* 即使路径落在静态根内，这些文件也不该对外暴露（包清单、锁文件、存档数据、点文件）。

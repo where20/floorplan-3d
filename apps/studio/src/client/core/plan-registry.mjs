@@ -14,6 +14,18 @@ import { listFurnitureTypes, getFurnitureType } from './plugin.mjs';
 export { MATS, LIB, NOLABEL, typeColor, findType, PLANS, getPlan, getPlanOrDefault, listPlans, DEFAULT_PLAN_ID };
 export { registerDomainPlan };
 
+/** 覆盖式注册：图片工作台对同一个 spec 反复「重新生成」时用。
+ *  领域层 registerPlan() 遇到重复 id 会抛错，而这里必须让新描的房间生效，
+ *  因此直接写 PLANS（与 loadRemotePlans 的写法一致），不绕过校验。 */
+export function upsertPlan(definition) {
+  if (!definition?.meta?.id) throw new Error('plan definition requires meta.id');
+  if (!Array.isArray(definition.ROOMS) || !Array.isArray(definition.WALLS)) {
+    throw new Error('plan definition requires ROOMS and WALLS');
+  }
+  PLANS.set(definition.meta.id, Object.freeze({ ...definition, meta: Object.freeze(definition.meta) }));
+  return PLANS.get(definition.meta.id);
+}
+
 /** 把 plan 对象转成编辑器用的 getter（含 bounds 与默认状态工厂） */
 export function activatePlan(id = DEFAULT_PLAN_ID) {
   const plan = getPlanOrDefault(id);
