@@ -3,7 +3,7 @@
 由服务端直接提供，`index.html` 的 importmap 指向：
 
 ```json
-"three": "/vendor/three/build/three.module.js",
+"three": "/vendor/three/three.module.js",
 "three/addons/": "/vendor/three/examples/jsm/"
 ```
 
@@ -13,11 +13,17 @@
 冷启动时页面白屏、`window.View3D` 长时间为 `undefined`，看起来像卡死。
 3D 是核心功能，不该依赖第三方 CDN 的可用性与链路质量，因此改为随仓库分发。
 
+## 为什么主模块不放在 `build/` 下
+
+上游把它放在 `build/`，但仓库 `.gitignore` 与发布打包都把 `build/` 当构建产物**整目录排除**，
+结果是文件没进仓库、线上发布后 404，3D 整块挂掉（本地一切正常，很难发现）。
+因此这里改放在 `vendor/three/three.module.js`，升级时按下面的命令覆盖即可，不要放回 `build/`。
+
 ## 内容
 
 - 版本：**three r160（0.160.0）**，文件原样拷贝，未做任何修改
 - 只包含本项目实际用到的部分，不是完整包：
-  - `build/three.module.js`
+  - `three.module.js`（上游的 `build/three.module.js`）
   - `examples/jsm/controls/OrbitControls.js`
   - `examples/jsm/controls/PointerLockControls.js`
   - `examples/jsm/environments/RoomEnvironment.js`
@@ -31,7 +37,7 @@
 
 ```bash
 B=https://cdn.jsdelivr.net/npm/three@<新版本>
-curl -s -o vendor/three/build/three.module.js "$B/build/three.module.js"
+curl -s -o vendor/three/three.module.js "$B/build/three.module.js"
 for f in controls/OrbitControls.js controls/PointerLockControls.js \
          environments/RoomEnvironment.js renderers/CSS2DRenderer.js \
          geometries/RoundedBoxGeometry.js exporters/GLTFExporter.js \
