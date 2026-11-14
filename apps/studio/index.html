@@ -61,6 +61,8 @@
           <small class="muted" data-en="Layers">图层</small>
           <div class="grp" id="layers">
             <button class="btn chip on" data-layer="dims" data-en="Dims">尺寸</button>
+            <!-- 施工标注：家具 w×d + 门洞净宽 + 大件距墙净距，导出图纸时一并带上 -->
+            <button class="btn chip" data-layer="annot" title="标出每件家具的完成面尺寸、门窗净宽与靠墙大件的净距" data-en-title="Show every furniture size, opening clear width and wall gaps" data-en="Annotate">标注</button>
             <button class="btn chip on" data-layer="labels" data-en="Rooms">房间</button>
             <button class="btn chip on" data-layer="furn" data-en="Furniture">家具</button>
             <button class="btn chip" data-layer="grid" data-en="Grid">网格</button>
@@ -141,6 +143,7 @@
       <g id="gOpen"></g>
       <g id="gLabels" pointer-events="none"></g>
       <g id="gDims" pointer-events="none"></g>
+      <g id="gAnnot" pointer-events="none"></g>
       <g id="gMeasure" pointer-events="none"></g>
       <g id="gSel"></g>
       <!-- 户型图底图：半透明叠在最上层，与描框生成的房间按 mm 坐标对齐 -->
@@ -195,8 +198,19 @@
         <div class="sb-set" id="shotSet" role="group" aria-label="机位"></div>
         <i class="sb-sep" aria-hidden="true"></i>
         <div class="sb-set" id="moodSet" role="group" aria-label="光线"></div>
+        <i class="sb-sep" aria-hidden="true"></i>
+        <button class="btn sb-mat" id="matBtn" title="换墙面漆 / 地板">🎨 <span data-en="Finish">材质</span></button>
+        <!-- 3D 定格 → 生图提示词 → 上传 AI 图 → 左右滑动对照。文章里那套流程的入口 -->
+        <button class="btn sb-ai" id="aiCompareBtn" title="定格机位、复制提示词、上传 AI 效果图做左右对比">✦ <span data-en="Compare">效果对比</span></button>
         <button class="btn primary sb-cine" id="cineBtn" title="收起界面，用电影感镜头看这个家 (C)">📷 出片</button>
       </div>
+    </div>
+
+    <!-- 材质浮层：3D 里换墙漆 / 地板。桌面端浮在场景条上方，窄屏同位置滚出。 -->
+    <div id="matPanel" hidden aria-label="材质">
+      <div class="mp-sec"><small>墙面漆</small><div class="mp-row" id="mpWall"></div></div>
+      <div class="mp-sec"><small>地板 · 干区</small><div class="mp-row" id="mpFloor"></div></div>
+      <p class="mp-note">墙漆只影响当前视图；地板改动写入方案，可撤销。</p>
     </div>
 
     <!-- 选中家具的浮动操作条（3D 里点一下家具就出现） -->
@@ -236,7 +250,9 @@
 <script type="module" src="/src/client/editor.mjs"></script>
 <script type="module" src="/src/client/app-shell.js"></script>
 <script type="module" src="/src/client/play-panel.js"></script>
+<script type="module" src="/src/client/scheme-panel.js"></script>
 <script type="module" src="/src/client/photo-plan.js"></script>
+<script type="module" src="/src/client/ai-compare.js"></script>
 <script type="module" src="/src/client/scene3d.js"></script>
 </body>
 </html>

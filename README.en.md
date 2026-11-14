@@ -13,6 +13,7 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - Measuring tool (snaps to nearby walls; hold Shift to lock horizontal / vertical)
 - Remove or modify non-load-bearing walls; load-bearing walls are marked separately
 - Layer toggles: dimensions, room names, furniture, grid, load-bearing walls
+- **Construction annotations** (the "Annotate" layer): every item gets its finished-face `w×d`, openings get clear widths, and bed / sofa / dining table / TV unit also show the gap to the nearest wall. Included in PNG export, so the drawing can be handed to a contractor — "how deep is that new cabinet?" stops being a question
 
 **3D Scene**
 - **One-tap render**: the `📷 Render` button in the header jumps straight from 2D into 3D with every panel hidden — just the room, a corner caption, and a 2× PNG export that is ready to share
@@ -26,6 +27,14 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - **Double-click any appliance to toggle it** (double-tap on touch): the TV lights up, the floor lamp glows and lights its corner, fridge / wardrobe / cabinet doors swing ajar, the washer drum spins, AC louvers tilt, the hob ignites, the sink runs water. This is viewing state only — it never enters the undo stack or the saved plan. The built-in plan ships with a wall-mounted TV in the living room, so there is something to click on the first visit
 - Drag furniture in 3D as well, kept in sync with the 2D plan in real time
 - **Model export**: walls + doors + windows + furniture as `.glb` / `.obj` / `.stl` (1 unit = 1 metre, Y up; opens in Blender, SketchUp and slicers — OBJ carries normals, GLB keeps materials)
+- **Live finishes** (`🎨 Finish` in the scene bar): six wall paints swap instantly; floors switch between oak / walnut / 800 tile / terrazzo / marble and only touch dry rooms (bathrooms and balconies keep their tile). Floor changes go into the plan and are undoable, wall paint never leaves the view
+
+**AI render comparison (freeze → generate → slider)**
+- Realtime WebGL has no true reflections or GI, so the last mile is: freeze a camera, hand the frame to an image model, compare the result side by side
+- **Freeze**: 2:1 banner at 72° horizontal FOV, from the four largest rooms, the overview, or a free camera you orbited to. Pose metadata (eye height, look-at, FOV, mood, hour) is kept with the image
+- **Prompt**: generated per shot — composition lock, wall / opening widths, every piece of furniture with its on-screen position and real dimensions (left/centre/right × foreground/mid/background is computed, not adjectives), material colour names, light, and a "do not" list. Tick "use as reference" to keep upholstery consistent across shots of the same home
+- **Compare**: upload the AI render and drag the divider; export a merged PNG with corner labels
+- Base / AI pairs live in IndexedDB per plan + shot, so they survive a reload without touching the localStorage plan autosave
 
 **Plans & Statistics**
 - Automatic calculation of room areas and net usable floor area
@@ -54,7 +63,8 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - Server-side project library with create, auto-save, load, and delete flows
 - Six live challenges, including "Flawless Handover" scored from the design-check result
 - Real-time goals, scoring, and three-star completion feedback
-- `POST /api/play` lets an Agent / Skill inspect, restyle, auto-furnish, fix a plan, or turn a traced `spec` into a plan via `from-spec`
+- **Three schemes**: one click yields A hidden storage / B open circulation / C daylight & living, each with a thumbnail, furniture count, cabinet area, inspection score and written trade-offs; "Use this" swaps the layout in one undoable step
+- `POST /api/play` lets an Agent / Skill inspect, restyle, auto-furnish, fix a plan, produce the three schemes (`schemes`), generate a shot prompt (`shot-prompt`), or turn a traced `spec` into a plan via `from-spec`
 - Bundled Skill at `skills/floorplan-studio/` with a zero-dependency CLI that emits importable plan JSON
 - Atomic local JSON persistence that can later be replaced by SQLite/PostgreSQL
 

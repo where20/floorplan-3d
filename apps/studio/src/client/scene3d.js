@@ -25,6 +25,9 @@ import { deviceOf } from './render/devices.mjs';
 import { buildParts, isPartsSpec } from './view3d/parts.mjs';
 /* 模型导出：OBJ / STL 的序列化是纯函数（可单测），这里只负责收集网格 */
 import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from './core/mesh-export.mjs';
+/* 干区 / 湿区判定：换地板时不能把卫生间也铺成木地板 */
+import { roomKind } from '@floorplan/design-domain/play';
+import { MATS } from '@floorplan/design-domain/plan/library';
 
 /* 插件 build3d(f, ctx) 拿到 ctx.kit —— 几何/材质工具子集放在文件下方（M 之后），
  * 因为它需要顶层常量 M（mm → m）。在 buildFurniture() 被调用时它们都已就绪。 */
@@ -69,7 +72,7 @@ const OX = 6000, OY = 5300, H = 2.8, FOV = 45;       // 户型中心放在世界
 const TAP = COARSE ? 14 : 6;
 const wx = x => (x - OX) / 1000, wz = y => (y - OY) / 1000, M = v => v / 1000;
 const SW = () => stage.clientWidth, SH = () => stage.clientHeight;
-const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit', mood:'noon', cine:false};
+const opt = {cut:2.8, furn:true, labels:true, night:false, hour:10, mode:'orbit', mood:'noon', cine:false, wall:'warmwhite'};
 
 /* 暴露给插件 build3d(f, ctx) 的工具子集。放在 M 声明之后以保证：插件只在
  * buildFurniture() 被调用时才执行（届时所有顶层常量已初始化）。 */
@@ -177,6 +180,10 @@ function init(){
    * 室内仰视时才出现。曾经在这里加了 DoubleSide「以防万一」，
    * 结果全屋视角下天花板变成一整块白板，47 件家具全被盖住。 */
   ceilMat = mat('#f6f3ed', {roughness:1, emissive:'#efe9dd', emissiveIntensity:CEIL_GLOW});
+  /* 上次选的墙漆：wallMat 只在 init 里建一次，重建场景不会丢，
+   * 但刷新页面后要用 opt.wall 把颜色补回去。 */
+  const wallPreset = WALL_PRESETS.find(w => w.id === opt.wall) ?? WALL_PRESETS[0];
+  wallMat.color.set(wallPreset.hex); ceilMat.color.set(lighter(wallPreset.hex, .55));
 
   archFloor = new THREE.Group(); archUp = new THREE.Group(); furnG = new THREE.Group(); labelG = new THREE.Group(); lampG = new THREE.Group();
   scene.add(archFloor, archUp, furnG, labelG, lampG);
@@ -1010,6 +1017,70 @@ function syncMoodBtns(){
   });
 }
 
+/* ======================= 材质：墙面漆 / 地板 =======================
+ * 「换个墙色看看」是装修沟通里最常发生的一句话。2D 只能靠换整包风格，
+ * 3D 里连墙都动不了 —— 客户说「这面墙太白」时只能重做一套图。
+ *
+ * 这里给两个独立的旋钮：
+ *   · 墙面漆 —— 只改 wallMat 的颜色（墙体共享同一个材质实例，一次改全屋），
+ *               不走 state，因此不进撤销栈、也不污染方案存档；
+ *   · 地板   —— 改 state.rooms[*].mat，只动干区（卧室 / 客厅 / 餐厅 / 书房 / 过道），
+ *               卫生间与阳台保持原砖，否则「全屋木地板」会把卫生间也铺成木头。
+ * 地板是方案数据，所以走 commit()，和拖家具一样可以撤销。 */
+const WALL_PRESETS = [
+  {id:'warmwhite', name:'暖白', hex:'#f4f1eb'},
+  {id:'oat', name:'燕麦', hex:'#eee4d4'},
+  {id:'cream', name:'奶油', hex:'#f7eddd'},
+  {id:'micro', name:'微水泥', hex:'#d8d4cc'},
+  {id:'grey', name:'浅灰', hex:'#cdcdc8'},
+  {id:'clay', name:'陶土', hex:'#e6d3c2'},
+];
+/* 地板候选来自 MATS，只保留干区能用的几种：防滑砖铺客厅没人这么干 */
+const FLOOR_PRESETS = ['wood', 'walnut', 'tile800', 'terrazzo', 'marble']
+  .filter(id => MATS[id]).map(id => ({ id, name: MATS[id].name, hex: MATS[id].sw }));
+
+const DRY_KINDS = new Set(['bedroom', 'living', 'dining', 'study', 'hall', 'generic']);
+
+function setWall(id){
+  const p = WALL_PRESETS.find(w => w.id === id) || WALL_PRESETS[0];
+  opt.wall = p.id;
+  if (!inited) return p.id;
+  /* wallMat 就是墙的漫反射色；顶面 capMat 故意保持深灰 ——
+   * 剖切墙的截面本来就不是漆面，染成墙色会让「1.2 m 剖切」失去读图意义。 */
+  wallMat.color.set(p.hex);
+  ceilMat.color.set(lighter(p.hex, .55));
+  renderer.render(scene, camera);
+  return p.id;
+}
+
+/** 换地板：只覆盖干区房间，湿区保持原砖 */
+function setFloor(matId){
+  if (!MATS[matId] || !active) return null;
+  const before = snap();
+  let touched = 0;
+  for (const r of planGeometry().ROOMS || []){
+    if (r.counted === false || !state.rooms[r.id]) continue;
+    if (!DRY_KINDS.has(roomKind(r.name, r.id))) continue;
+    if (state.rooms[r.id].mat === matId) continue;
+    state.rooms[r.id].mat = matId; touched++;
+  }
+  if (!touched) return matId;
+  commit(before);
+  applyFloorMats();
+  renderAll();                        // 2D 铺装纹理 / 造价表跟着变
+  return matId;
+}
+
+/** 只换已有地板网格的材质，不重建整栋建筑：换地板不该把开着的门关上 */
+function applyFloorMats(){
+  if (!archFloor) return;
+  archFloor.traverse(o => {
+    const id = o.userData?.room;
+    if (!o.isMesh || !id || !state.rooms[id]) return;
+    o.material = floorMat(state.rooms[id].mat);
+  });
+}
+
 /* ======================= 相机位姿 / 动画 ======================= */
 const ease = t => t < .5 ? 4*t*t*t : 1 - (-2*t + 2)**3/2;
 const clamp01 = t => Math.max(0, Math.min(1, t));
@@ -1085,6 +1156,9 @@ async function exit(){
   /* 从未成功初始化就退出：orbit / camera 都不存在，直接返回。
    * 否则会在 undefined 上赋值，抛 TypeError 把调用方的状态机一起带崩。 */
   if (!inited) { active = false; stage.classList.remove('is3d', 'animating'); return; }
+  /* 材质浮层属于 3D，回 2D 必须一起收起，否则会浮在平面图上 */
+  const mp = $('#matPanel'); if (mp) mp.hidden = true;
+  $('#matBtn')?.classList.remove('on');
   if (opt.cine) cinema(false);            // 沉浸模式下切回 2D，先把界面还回来
   if (opt.mode === 'walk'){ walkCtl.unlock(); stopTouchWalk(); $('#hint3d').textContent = HINT_ORBIT; $('#walkOverlay').style.display = 'none'; $('#cross').style.display = 'none';
     const dir = new THREE.Vector3(); camera.getWorldDirection(dir); orbit.target.copy(camera.position).addScaledVector(dir, 3).setY(0); opt.mode = 'orbit'; syncModeBtns(); }
@@ -1510,6 +1584,9 @@ function syncShotBtns(){ document.querySelectorAll('#shotSet .btn').forEach(b =>
 /** 某个机位对应的位姿（未知房间回落全屋） */
 function shotPose(kind){
   if (kind === 'whole') return isoWhole();
+  /* 自由机位：用户在 3D 里转到喜欢角度后直接定格 ——
+   * 预设机位是「保证能出图」，自由机位才是「出到满意的那张」。 */
+  if (kind === 'camera') return curPose();
   return roomEyePose(kind) || isoWhole();
 }
 
@@ -1521,15 +1598,60 @@ function shotTo(kind){
   if (P) flyTo(P, 1250, kind === 'whole' ? (opt.cine ? cineFov() : FOV) : ROOM_FOV + (SW() < SH() ? 2 : 0));
 }
 
-function bindSceneBar(){
-  const set = $('#shotSet');
-  if (!set) return;
+/** 机位清单：场景条与「AI 效果对比台」共用，避免两处各排一遍房间 */
+function shotList(){
   const rooms = [...(planGeometry().ROOMS || [])]
     .filter(r => r.poly?.length && r.counted !== false)
     .sort((a, b) => polyArea(b.poly) - polyArea(a.poly))
     .slice(0, 4);
-  set.innerHTML = `<button class="btn on" data-shot="whole">${tr('全屋', 'Whole')}</button>`
-    + rooms.map(r => `<button class="btn" data-shot="${esc(r.id)}">${esc(nm(r.name) || r.id)}</button>`).join('');
+  return [
+    { id: 'whole', name: tr('全屋', 'Whole'), kind: 'whole' },
+    ...rooms.map(r => ({ id: r.id, name: nm(r.name) || r.id, kind: 'room' })),
+  ];
+}
+
+/* 材质面板：墙漆 / 地板。单独浮层而不是塞进「更多」——
+ * 换墙色是看效果时最即时的动作，藏在二级菜单里就没人用。 */
+function buildMatPanel(){
+  const panel = $('#matPanel');
+  if (!panel || panel._built) return;
+  panel._built = true;
+  const wall = $('#mpWall'), floor = $('#mpFloor');
+  wall.innerHTML = WALL_PRESETS.map(w =>
+    `<button class="mp-sw" data-wall="${w.id}" title="${w.name}" style="--c:${w.hex}"><i></i><span>${w.name}</span></button>`).join('');
+  /* 地板按「当前实际在用的材料」预选：一套方案里湿区是砖、干区是木，
+   * 这里只改干区，所以只高亮干区用的那一种。 */
+  floor.innerHTML = FLOOR_PRESETS.map(f =>
+    `<button class="mp-sw" data-floor="${f.id}" title="${f.name}" style="--c:${f.hex}"><i></i><span>${f.name}</span></button>`).join('');
+
+  const sync = () => {
+    panel.querySelectorAll('[data-wall]').forEach(b => b.classList.toggle('on', b.dataset.wall === opt.wall));
+    const dry = new Set((planGeometry().ROOMS || [])
+      .filter(r => r.counted !== false && DRY_KINDS.has(roomKind(r.name, r.id)))
+      .map(r => state.rooms[r.id]?.mat).filter(Boolean));
+    panel.querySelectorAll('[data-floor]').forEach(b => b.classList.toggle('on', dry.size === 1 && dry.has(b.dataset.floor)));
+  };
+  panel._sync = sync;
+
+  wall.querySelectorAll('[data-wall]').forEach(b => b.onclick = () => { setWall(b.dataset.wall); sync(); });
+  floor.querySelectorAll('[data-floor]').forEach(b => b.onclick = () => { setFloor(b.dataset.floor); sync(); });
+
+  const btn = $('#matBtn');
+  if (btn) btn.onclick = () => {
+    panel.hidden = !panel.hidden;
+    btn.classList.toggle('on', !panel.hidden);
+    if (!panel.hidden) sync();
+  };
+  sync();
+}
+
+function bindSceneBar(){
+  const set = $('#shotSet');
+  if (!set) return;
+  buildMatPanel();
+  const list = shotList();
+  set.innerHTML = list.map((s, i) =>
+    `<button class="btn${i === 0 ? ' on' : ''}" data-shot="${esc(s.id)}">${esc(s.name)}</button>`).join('');
   set.querySelectorAll('[data-shot]').forEach(b => b.onclick = () => shotTo(b.dataset.shot));
 
   const ms = $('#moodSet');
@@ -1546,7 +1668,7 @@ function bindSceneBar(){
   /* 默认机位取面积最大的房间（通常是客厅），不是「全屋」。
    * 全屋斜视看清的是结构，室内人眼视角才是能发出去的那张图 —— 第一次点「出片」
    * 应该直接给后者，想看结构再点「全屋」。 */
-  if (!curShot) curShot = rooms[0]?.id || 'whole';
+  if (!curShot) curShot = list[1]?.id || 'whole';
   syncShotBtns();
   setMood(opt.mood);
 }
@@ -1591,9 +1713,92 @@ function updateCineMeta(){
   const name = plan.name || plan.meta?.name || tr('户型', 'Plan');
   el.textContent = `${name} · ${total.toFixed(1)} ㎡ · ${tr(m.name, m.en)} ${hh}:${mm}`;
 }
+/* ======================= 机位定格：给生图模型的底图 =======================
+ * 「3D 截图 → AI 写实效果图」这条链路有两个硬要求：
+ *   ① 底图必须固定成某个机位，并且知道它的眼睛位置、注视点、视场角 ——
+ *      提示词里要写「保留原图构图」，就得先把构图数字化；
+ *   ② 底图的画幅要和出图一致（2:1 横幅 / 3:4 竖幅），否则 AI 会自己重新构图。
+ * capture() 在离屏尺寸上渲染一帧再取 dataURL，不改动用户当前的镜头。 */
+
+/** 世界坐标（米）→ 户型坐标（毫米），提示词与 2D 用同一套坐标 */
+const toPlan = v => [Math.round(v.x * 1000 + OX), Math.round(v.z * 1000 + OY)];
+
+/** 垂直 FOV + 画幅 → 水平 FOV（度）。生图模型只关心「能拍多宽」。 */
+const fovHOf = (fovV, aspect) => 2 * Math.atan(Math.tan(fovV * Math.PI / 360) * aspect) * 180 / Math.PI;
+
+function shotName(kind){
+  if (kind === 'whole') return tr('全屋斜视', 'Overview');
+  if (kind === 'camera') return tr('自由机位', 'Free camera');
+  const r = (planGeometry().ROOMS || []).find(x => x.id === kind);
+  return r ? (nm(r.name) || kind) : kind;
+}
+
+/** 机位元数据：提示词与对比台都用它，不依赖相机当前状态 */
+function shotInfo(kind, extra = {}){
+  const P = shotPose(kind);
+  if (!P) return null;
+  const aspect = extra.aspect ?? SW() / Math.max(1, SH());
+  const fovV = extra.fovV ?? camera.fov;
+  const eye = toPlan(P.p);
+  /* 自由机位的「房间」要靠眼睛位置反查：提示词只该写这一间房的家具 */
+  const room = kind === 'whole' ? null
+    : (planGeometry().ROOMS || []).find(r => r.poly && inPoly(eye, r.poly));
+  return {
+    id: kind,
+    name: shotName(kind),
+    kind: kind === 'whole' ? 'whole' : 'room',
+    roomId: room?.id ?? null,
+    eye, look: toPlan(P.t),
+    eyeH: Math.round(P.p.y * 100) / 100,
+    fovV: Math.round(fovV * 10) / 10,
+    fovH: Math.round((extra.fovH ?? fovHOf(fovV, aspect)) * 10) / 10,
+    aspect: Math.round(aspect * 100) / 100,
+    mood: opt.mood, hour: opt.hour,
+  };
+}
+
+/**
+ * 定格某个机位并导出图。
+ * @param {string} kind 机位 id（whole / 房间 id）
+ * @param {object} [o]
+ * @param {number} [o.width]  输出宽（px），默认 1600
+ * @param {number} [o.height] 输出高（px），默认 800（2:1 横幅，与文章里的效果图同画幅）
+ * @param {number} [o.fovH]   水平视场角，默认 72°（室内 24mm 左右的观感）
+ * @returns {{dataUrl:string, info:object, width:number, height:number}|null}
+ */
+function capture(kind, { width = 1600, height = 800, fovH = 72, type = 'image/jpeg', quality = .92 } = {}){
+  if (!inited || !active) return null;
+  const P = shotPose(kind);
+  if (!P) return null;
+  const aspect = width / height;
+  const info = shotInfo(kind, { aspect, fovH });
+  const w = SW(), h = SH(), pr = renderer.getPixelRatio();
+  const prev = { fov: camera.fov, aspect: camera.aspect, pos: camera.position.clone(), tgt: orbit.target.clone() };
+  const selWasVisible = selHelper ? selHelper.visible : null;
+  const fovV = 2 * Math.atan(Math.tan(fovH * Math.PI / 360) / aspect) * 180 / Math.PI;
+  try {
+    if (selHelper) selHelper.visible = false;            // 选中框不能进底图
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    camera.fov = fovV; camera.aspect = aspect; camera.updateProjectionMatrix();
+    camera.position.copy(P.p); camera.lookAt(P.t); orbit.target.copy(P.t);
+    renderer.render(scene, camera);
+    return { dataUrl: renderer.domElement.toDataURL(type, quality), info, width, height };
+  } finally {
+    /* 无论成功失败都要把镜头与画布还原：定格是旁路操作，
+     * 失败后留下一个错位的相机，比没有这个功能更糟。 */
+    renderer.setPixelRatio(pr);
+    renderer.setSize(w, h, false);
+    camera.fov = prev.fov; camera.aspect = prev.aspect;
+    camera.position.copy(prev.pos); orbit.target.copy(prev.tgt);
+    camera.lookAt(prev.tgt); camera.updateProjectionMatrix();
+    if (selHelper && selWasVisible !== null) selHelper.visible = selWasVisible;
+    renderer.render(scene, camera);
+  }
+}
+
 /* 2 倍分辨率出图：临时放大帧缓冲再截图，画布显示尺寸不变 */
-function shot2x(){
-  if (!inited || !active) return;
+function shot2x(){  if (!inited || !active) return;
   const w = SW(), h = SH(), pr = renderer.getPixelRatio();
   try {
     renderer.setPixelRatio(1);
@@ -1840,6 +2045,14 @@ window.View3D = {
   shot, groundAt,
   /* 沉浸出片 / 机位 / 光线：编辑器与自动化都可调用 */
   cinema, shotTo, shot2x, setMood,
+  /* 机位定格：返回 {dataUrl, info} 给「AI 效果对比台」当底图；不改变当前镜头 */
+  capture, shotInfo, shotName, shotList,
+  /* 材质：墙面漆（不进 state）/ 地板（进 state，可撤销） */
+  setWall, setFloor, wallPresets: WALL_PRESETS, floorPresets: FLOOR_PRESETS,
+  getMaterial: () => ({
+    wall: opt.wall,
+    floors: [...new Set(Object.values(state.rooms || {}).map(r => r?.mat).filter(Boolean))],
+  }),
   /* 设备交互：双击 3D 里的电器、或浮条上的电源键，都走这里 */
   toggleDevice: fid => setDevice(fid),
   setDevice: (fid, on) => setDevice(fid, on),

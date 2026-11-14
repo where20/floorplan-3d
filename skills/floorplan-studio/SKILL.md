@@ -1,6 +1,6 @@
 ---
 name: floorplan-studio
-description: 驱动「全屋平面图工坊 / Floorplan Studio」的设计玩法——把一张户型图/图纸变成可编辑方案（离线自动识图 / 描框 spec → 户型 → 自动布置），以及方案体检（重叠、挡门、挡窗、越界、通道）、一键修复、9 套风格整套换、按房间自动布置，产出可直接导入编辑器的方案 JSON。当用户给了一张户型图、提到户型识图/描图/图纸转方案/图片工作台、户型体检、装修方案自查、一键布置、换风格，或提到装修设计玩法时使用。
+description: 驱动「全屋平面图工坊 / Floorplan Studio」的设计玩法——把一张户型图/图纸变成可编辑方案（离线自动识图 / 描框 spec → 户型 → 自动布置），以及方案体检（重叠、挡门、挡窗、越界、通道）、一键修复、9 套风格整套换、按房间自动布置、三套差异化方案（收纳/动线/采光）、机位写实效果图提示词，产出可直接导入编辑器的方案 JSON。当用户给了一张户型图、提到户型识图/描图/图纸转方案/图片工作台、户型体检、装修方案自查、一键布置、换风格、出三套方案、出效果图/写实图提示词，或提到装修设计玩法时使用。
 ---
 
 # Floorplan Studio 设计玩法
@@ -16,6 +16,8 @@ description: 驱动「全屋平面图工坊 / Floorplan Studio」的设计玩法
 - 用户说「修一下 / 把挡门的挪开」→ `fix`
 - 用户说「换成奶油风 / 换个风格看看」→ `style`
 - 用户说「一键布置 / 从空房间开始摆家具」→ `auto`
+- 用户说「先出几版看看 / 三套方案 / 收纳多一点还是动线宽一点」→ **`schemes`**
+- 用户要「写实效果图 / 把 3D 截图变成照片」→ **`prompt`**（配 3D 定格截图一起交给生图模型）
 
 ## 前置
 
@@ -38,6 +40,14 @@ node "$S" fix --state plan.json --out fixed.json              # 一键修复并�
 node "$S" style --id cream --state plan.json --out cream.json # 整套换风格（只改颜色与地面，不动位置）
 node "$S" auto --plan three-bedroom --style nordic --out auto.json
 node "$S" report --state plan.json --out report.json          # 一次拿到体检 + 风格 + 挑战
+
+# 三套差异方案：A 隐形收纳 / B 动线通透 / C 采光生活感
+node "$S" schemes --style nordic                              # 三套并排看取舍
+node "$S" schemes --style nordic --pick B --out schemeB.json  # 客户拍板后写成可导入快照
+
+# 机位 → 写实效果图提示词（配合 3D 定格截图一起交给生图模型）
+node "$S" prompt --shot "客厅横幅" --room living \
+  --eye "10010,10260" --look "6600,7600" --mood dusk --hour 17 > prompt.md
 ```
 
 可选参数：
@@ -51,6 +61,10 @@ node "$S" report --state plan.json --out report.json          # 一次拿到体�
 | `--style <id>` / `--id <id>` | 风格 id，见 `styles` |
 | `--out <path>` | 把结果写到文件；`from-spec` 写的是**方案包 bundle**，可直接导入编辑器 |
 | `--out-plan <path>` | `from-spec` 额外写出户型定义 JSON（供 `--plan-file` / `data/plans/*.json` 用） |
+| `--pick <A\|B\|C>` | `schemes` 时只把选中那套写进 `--out`（可直接导入编辑器） |
+| `--eye "x,y"` / `--look "x,y"` | `prompt` 的眼睛位置与注视点，户型 mm 坐标（浏览器里由机位给出） |
+| `--room <id>` / `--shot <name>` | `prompt` 的机位所属房间与机位名 |
+| `--fov <deg>` / `--mood <id>` / `--hour <n>` | `prompt` 的视场角（默认 72）、光线档位（dawn/noon/dusk/night）、时刻 |
 | `--json` | 只输出 JSON，不打印人类可读摘要（给 Agent / 管道用） |
 | `--url <base>` | 走服务端 `POST /api/play`（默认直接 import 本地纯函数，无需启动服务） |
 
@@ -63,9 +77,12 @@ curl -s -X POST http://127.0.0.1:3000/api/play \
   -d '{"action":"inspect","state":{...},"planId":"three-bedroom"}'
 ```
 
-`action` 可选：`inspect` / `style` / `auto` / `fix` / `report` / `from-spec`。
+`action` 可选：`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt`。
 `from-spec` 不需要已注册的 `planId`，入参是 `{action:'from-spec', spec, styleId?}`，
 返回 `{plan, summary, state, report, bundle}`。
+`schemes` 返回 `{schemes:[{id,name,tagline,brief,metrics,state}]}`；
+`shot-prompt` 需要显式 `pose:{eye:[x,y],look:[x,y],eyeH?,fovH?,aspect?}`
+（机位选择依赖 3D 相机的净空判定，服务端不复制那套启发式），返回 `{prompt}`。
 另有视觉模型通道 `GET /api/vision/status` / `POST /api/vision`（本机有 MiniMax 凭据时自动启用，线上无凭据自动关闭），见「浏览器工作台」。
 
 ## 图片户型工作流（给张图就出方案）

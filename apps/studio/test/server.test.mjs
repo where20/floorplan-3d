@@ -326,3 +326,44 @@ test('POST /api/play from-spec：坏 spec 返回 4xx 而不是 500', async t => 
   });
   assert.equal(badStyle.status, 400);
 });
+
+/* ---------------- 三套方案 / 机位提示词（文章流程的服务端入口） ---------------- */
+
+test('POST /api/play schemes：三套差异方案，每套都能过体检', async t => {
+  const { post } = await withServer(t);
+  const res = await post('/api/play', { action: 'schemes', planId: 'three-bedroom', styleId: 'nordic' });
+  assert.equal(res.status, 200);
+  const list = res.body.schemes;
+  assert.equal(list.length, 3);
+  assert.deepEqual(list.map(s => s.id), ['A', 'B', 'C']);
+  assert.ok(list[0].metrics.storage > list[1].metrics.storage, '收纳方案柜体应更多');
+  assert.ok(list[1].metrics.furniture < list[0].metrics.furniture, '动线方案件数应更少');
+  for (const s of list) {
+    assert.ok(s.brief.layout && s.brief.storage && s.brief.flow && s.brief.light);
+    const inspected = await post('/api/play', { action: 'inspect', state: s.state });
+    assert.equal(inspected.body.report.stats.errors, 0, `${s.id} 有错误`);
+  }
+  /* only 允许只取其中一套：客户已经拍板时不必再算另外两套 */
+  const one = await post('/api/play', { action: 'schemes', planId: 'three-bedroom', only: ['C'] });
+  assert.deepEqual(one.body.schemes.map(s => s.id), ['C']);
+});
+
+test('POST /api/play shot-prompt：缺 pose 返回 400，给了 pose 返回可粘贴的提示词', async t => {
+  const { post } = await withServer(t);
+  const missing = await post('/api/play', { action: 'shot-prompt', planId: 'three-bedroom' });
+  assert.equal(missing.status, 400);
+  assert.match(missing.body.message ?? '', /pose/);
+
+  const res = await post('/api/play', {
+    action: 'shot-prompt', planId: 'three-bedroom', styleId: 'nordic',
+    shotName: '客厅横幅', shotKind: 'living', mood: 'dusk', hour: 17, banner: true,
+    pose: { eye: [10010, 10260], look: [6600, 7600], eyeH: 1.5, fovH: 72, aspect: 2 },
+  });
+  assert.equal(res.status, 200);
+  const text = res.body.prompt;
+  assert.match(text, /客厅横幅/);
+  assert.match(text, /2:1 横幅/);
+  assert.match(text, /黄昏 17:00/);
+  assert.match(text, /mm）在画面/);
+  assert.match(text, /不要出现/);
+});

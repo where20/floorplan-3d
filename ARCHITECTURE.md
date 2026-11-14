@@ -17,6 +17,8 @@ apps/studio/                    @floorplan/studio — the runnable app
     editor.mjs                  main orchestration layer (state, render, input)
     app-shell.js                cloud projects, auto-save, design challenges
     play-panel.js               design-play panel: inspection / styles / auto-layout
+    scheme-panel.js             three-scheme comparison card (A storage / B flow / C light)
+    ai-compare.js               3D freeze-frame → prompt → uploaded AI render → slider compare
     photo-plan.js               guided 3-step photo workbench + offline auto-detection
     scene3d.js                  Three.js r160 scene orchestration (cameras, lights, picking, render mode)
     view3d/
@@ -40,11 +42,13 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               177 tests
+  test/*.test.mjs               196 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
   src/play.mjs                  design-play rules (pure): styles / inspect / fix / auto-layout
+  src/schemes.mjs               three differentiated layouts from one brief (pure)
+  src/ai-shot.mjs               shot pose → frame analysis → photoreal prompt (pure)
   src/photo-plan.mjs            room spec → plan geometry (pure): scale / walls / dims
   src/photo-vision.mjs          bitmap → wall lines / rooms (pure): grayscale / Otsu / door-gap bridging
 skills/floorplan-studio/       Agent Skill: SKILL.md + zero-dependency play.mjs CLI
@@ -261,8 +265,8 @@ same rules run in three places:
 
 | Consumer | Entry | Role |
 | --- | --- | --- |
-| Browser | `FloorplanCore.api.inspect / listStyles / applyStyle / autoLayout / fixIssues` | play panel + challenge metrics |
-| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec`) | Agent / Skill without a browser |
+| Browser | `FloorplanCore.api.inspect / listStyles / applyStyle / autoLayout / fixIssues / setAnnot` | play panel + challenge metrics |
+| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt`) | Agent / Skill without a browser |
 | CLI | `skills/floorplan-studio/scripts/play.mjs` | zero-dependency Node, reads / writes snapshot JSON |
 
 Inspection rules are `overlap`, `door`, `window`, `outside` and `aisle`.
@@ -280,8 +284,75 @@ leaves the room polygon, collides with another item (60 mm pad, embedded pairs
 and underlays exempt), sits in an opening zone or blocks a window. Scoring adds
 a wall-contact bonus, a centring term, and the `RELATIONS` table: bed ↔
 nightstand, sofa ↔ coffee table ↔ TV unit, table ↔ chairs, sink / hob on the
-counter, plants and lamps in corners. Placement stops at 55% room occupancy so
-auto-furnish never creates an `aisle` warning.
+counter, plants and lamps in corners. Placement stops at the room occupancy cap
+(`areaCap`, default `DEFAULT_AREA_CAP` = 55%) so auto-furnish never creates an
+`aisle` warning.
+
+### Three schemes from one brief
+
+`schemes.mjs` does not carry a second placement engine. It passes two knobs to
+`autoLayout` — `templates` (a per-room-kind item list) and `areaCap` — and runs
+it three times:
+
+| Scheme | Levers | Expected signature |
+| --- | --- | --- |
+| A 隐形收纳优先 | denser storage list, `areaCap 0.62` | most cabinet area, fewest decor items |
+| B 动线通透优先 | minimal list, `areaCap 0.40` | fewest pieces, widest circulation |
+| C 采光生活感优先 | decor + plants, `areaCap 0.52` | most decor, no tall unit on window walls |
+
+Every scheme is re-inspected with `inspectPlan`, so the panel can show
+furniture count / cabinet area / inspection score beside each thumbnail, and the
+written trade-offs (`layout` / `storage` / `flow` / `light`) are derived from the
+result rather than hard-coded — a different floor plan does not make them lie.
+`scheme-panel.js` renders the thumbnails (room polygons + furniture rects, in one
+neutral paper palette so the three are compared on layout, not colour) and
+applies a scheme through `applyBundle({snapshot})`, i.e. one undoable `replace()`.
+
+### Shot → photoreal prompt (`ai-shot.mjs`)
+
+Realtime WebGL has no true reflections or GI, so the last mile is: freeze a
+camera, hand the frame to an image model, and compare the result. The rules live
+in a pure module so the browser, the server and the CLI all produce the same
+text.
+
+* `frame({pose, furniture, rooms, doors, wins, fovH, onlyRoom})` projects every
+  item into camera space and buckets it into 左/中/右 × 前景/中景/远景 using the
+  horizontal FOV. `onlyRoom` matters: a camera frustum is a mathematical sector
+  that does not know about walls, so without it the prompt describes the
+  neighbour room's bed as if it were in frame.
+* `prompt()` assembles: shot header → composition lock (eye height, FOV, aspect)
+  → structure (walls / openings with clear widths) → itemised furniture with
+  real mm dimensions → materials (style swatches mapped to Chinese colour names,
+  per-room floor materials) → light (mood + hour) → "do not" list, including an
+  explicit no-zoom / keep-proportions clause (models love to reframe, which
+  breaks the slider comparison).
+* `shots()` returns the suggested camera list (overview + four largest rooms) for
+  callers without a 3D scene.
+
+`scene3d.js` owns the camera side: `shotInfo(kind)` converts a pose to plan-mm
+eye/look plus FOV metadata, `capture(kind, {width, height, fovH})` renders one
+off-screen frame at that aspect (default 1600×800, i.e. 2:1) and returns a
+dataURL, restoring the user's camera in a `finally`. `shotPose('camera')` adds a
+free camera so a hand-orbited angle can be frozen too.
+
+`ai-compare.js` stores base/AI pairs in IndexedDB (`floorplan-ai-shots`, key
+`<planId>:<shotId>`) — several hundred KB of dataURL each would evict the plan
+autosave if it went into localStorage. The comparison itself is a `clip-path`
+inset controlled by a CSS custom property, so both images keep identical scale;
+`compose()` returns the merged PNG (also used by automation, which must not
+trigger a real download) and `window.AICompare` exposes the panel for scripts.
+
+### Construction annotations (2D)
+
+`ui.layers.annot` adds a third dimension pass on top of the plan's own dimension
+chains: every furniture item gets its finished-face `w×d`, doors / sliders /
+windows get clear widths, and `bed / sofa / cornersofa / tvstand / table` also
+get the shortest wall gap (measured from the four rotated side midpoints, not
+from the centre — a 2 m sofa standing against a wall is not "1 m from the wall").
+Labels are sized in screen space (`1/view.s`) and re-rendered on zoom, and the
+export path clones the SVG, so "Export image" produces the annotated drawing.
+
+## Photo → plan layer
 
 `applyStyle()` only rewrites `color` and `rooms[].mat`. `fixIssues()` re-inspects
 up to four passes; for each conflict it picks the smaller item and calls

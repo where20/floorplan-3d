@@ -16,6 +16,8 @@
 | 加家具（要动态几何 / 贴图） | `apps/studio/src/client/view3d/kit.mjs` + `registerFurnitureType({ build3d })` |
 | 加户型 | `packages/design-domain/src/plan/*.mjs` 或 `apps/studio/data/plans/*.json` |
 | 改体检 / 风格 / 自动布置 | `packages/design-domain/src/play.mjs`（**唯一规则来源**） |
+| 改三套方案（收纳/动线/采光） | `packages/design-domain/src/schemes.mjs`（只调 `autoLayout` 的 templates/areaCap） |
+| 改机位提示词（写实效果图） | `packages/design-domain/src/ai-shot.mjs`；相机侧在 `scene3d.js` 的 `shotInfo/capture` |
 | 改图片识图 | `packages/design-domain/src/photo-vision.mjs`（纯前端信号处理，不联网） |
 | 改房间几何（图 → 户型） | `packages/design-domain/src/photo-plan.mjs` |
 | 改 2D 渲染 | `apps/studio/src/client/editor.mjs` + `render/*.mjs` |
@@ -33,7 +35,10 @@ window.FloorplanCore = { api, view, plugins }
   .plugins  registerFurnitureType / registerMaterial / on
 window.View3D = { enter, exit, sync, shot, groundAt, modelFile, modelStats, formats, available,
                   cinema, shotTo, setMood, shot2x, getMood,          // 观赏 / 出片
+                  capture, shotInfo, shotName, shotList,              // 机位定格（给 AI 效果对比台）
+                  setWall, setFloor, wallPresets, floorPresets, getMaterial,  // 墙面漆 / 地板
                   toggleDevice, setDevice, deviceState, isDevice, devices, actorState }  // 电器开关
+window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打开过对比台之后才有
 ```
 
 功能模块只准走这两个入口；反过来 `scene3d.js` 只从 `.view` 读状态。
@@ -60,13 +65,19 @@ window.View3D = { enter, exit, sync, shot, groundAt, modelFile, modelStats, form
 10. 房间机位 `ROOM_FOV = 64`、四角择优（净空 + 画面内家具数，只算本房间）。改回 56° 会
    拍不到对面墙的电视/沙发，改小净空权重会让相机钻进贴墙柜子。
 11. 夜景发灰先查两个数：`MOODS.night.ceil`（天花自发光）与 `MOODS.night.lamp`（每房间点光强度）。天花自发光恒定会把夜拍成白天。
+12. 机位提示词必须按房间裁剪（`frame({onlyRoom})`）：视锥是数学扇形，不认识墙，不裁剪就会把隔壁房的床写进画面。
+13. 定格规格（1600×800、水平 72°）只在 `ai-compare.js` 的 `CAPTURE` 定义一次；底图、提示词、导出图三处必须同源，
+    否则「提示词说 2:1、实际给的是当前窗口比例」。
+14. 对比图的左右两张只能各占一块、同尺寸：用 `clip-path` 裁切，不要改容器宽度（会把图压扁）。
+15. 换地板只覆盖干区（`DRY_KINDS`），且走 `commit()` 可撤销；墙漆改的是 `wallMat`，**不进 state**。
+16. 卡片里的 `<header>` 必须显式覆盖全局 `header{display:flex;padding;background;border-bottom}`，否则会多出一条假工具栏。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # http://127.0.0.1:3000
-pnpm test           # 177 条，纯函数为主，Node 直跑
+pnpm test           # 196 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
 ```
 

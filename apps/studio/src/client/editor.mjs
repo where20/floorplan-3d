@@ -89,7 +89,7 @@ const ui = {
   tool: 'select', sel: null, mA: null, mCur: null,
   /* 户型图底图（不进 state，避免大 base64 撑爆 localStorage 的方案存档） */
   backdrop: null,
-  layers: { dims: true, labels: true, furn: true, grid: false, bearing: false, wallSnap: true },
+  layers: { dims: true, labels: true, furn: true, grid: false, bearing: false, wallSnap: true, annot: false },
 };
 
 /* 图片生成的户型要能被导出 / 分享：记住它最初的 spec。
@@ -237,8 +237,98 @@ function renderDims(){
   g.setAttribute('display', ui.layers.dims ? 'inline' : 'none');
 }
 
-function renderGrid(){
-  $('#gGrid').innerHTML = `<rect x="-20000" y="-20000" width="55000" height="55000" fill="${ui.layers.grid ? 'url(#grid)' : 'transparent'}" data-bg="1"/>`;
+/* ---- 施工标注图层 ---------------------------------------------------
+ * 图纸能不能拿去施工，取决于「摆进去的家具标不标尺寸」。
+ * 原来的 2D 只有户型尺寸链（墙 / 房间），选中的家具才临时显示 w×d ——
+ * 一旦开始往里加东西，新加的床、柜、岛台全部没有尺寸，设计师第一句就是
+ * 「你这个柜子多深？」。
+ *
+ * 这一层做三件事，全部跟着「标注」开关走：
+ *   ① 每件家具标 w×d（地毯、飘窗垫这类底层件不标，否则全是噪点）
+ *   ② 门洞 / 推拉门标净宽，窗标窗宽
+ *   ③ 大件家具标最短距墙净距 —— 走道够不够 600，看这个数最直接
+ * 尺寸文字按屏幕缩放，缩到任何比例都可读；导出 PNG 时同样生效。 */
+const ANNOT_SKIP = new Set(['rug', 'baycushion']);
+/* 值得标「距墙净距」的大件：这几类贴不贴墙、留不留通道，是设计能不能落地的关键。
+ * 衣柜 / 床头柜天生贴墙，标出来全是 0，纯噪音。 */
+const ANNOT_GAP = new Set(['bed', 'sofa', 'cornersofa', 'tvstand', 'table']);
+
+/** 点到房间边界的最短距离（mm），用于「距墙净距」 */
+function distToPoly([px, py], poly){
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const [x1, y1] = poly[j], [x2, y2] = poly[i];
+    const dx = x2 - x1, dy = y2 - y1, l2 = dx*dx + dy*dy || 1;
+    const t = Math.max(0, Math.min(1, ((px - x1)*dx + (py - y1)*dy)/l2));
+    best = Math.min(best, Math.hypot(px - (x1 + t*dx), py - (y1 + t*dy)));
+  }
+  return best;
+}
+
+/** 家具到房间墙面的净距：取四条边中点里离墙最近的那个。
+ *  用中心距离会把 2 m 长的沙发算成「离墙 1 m」，而实际背已经贴墙了。 */
+function gapToRoom(f, poly){
+  if (!poly?.length) return Infinity;
+  const a = (f.rot || 0) * Math.PI/180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const hw = (f.w/2)*c + (f.d/2)*s, hh = (f.w/2)*s + (f.d/2)*c;
+  return Math.min(
+    distToPoly([f.cx - hw, f.cy], poly), distToPoly([f.cx + hw, f.cy], poly),
+    distToPoly([f.cx, f.cy - hh], poly), distToPoly([f.cx, f.cy + hh], poly),
+  );
+}
+
+function renderAnnot(){
+  const g = $('#gAnnot');
+  if (!g) return;
+  if (!ui.layers.annot){ g.innerHTML = ''; return; }
+  const k = 1/view.s;
+  const fs = 11.5*k, halo = `stroke="#fffdf9" stroke-width="${3.2*k}" paint-order="stroke" stroke-linejoin="round"`;
+  const ink = '#2f5d62';
+  let s = '';
+
+  /* ② 门窗净宽：画在洞口中间，方向跟着洞口走 */
+  const opening = (rect, label) => {
+    const [x0, y0, x1, y1] = rect, w = x1 - x0, h = y1 - y0;
+    const hz = w >= h, cx = (x0+x1)/2, cy = (y0+y1)/2;
+    const txt = `${label} ${Math.round(hz ? w : h)}`;
+    return `<text x="${cx}" y="${cy - (hz ? fs*.6 : 0)}" font-size="${fs*.92}" text-anchor="middle" fill="${ink}" ${halo}
+      transform="${hz ? '' : `rotate(-90 ${cx} ${cy - fs*.6})`}">${txt}</text>`;
+  };
+  DOORS.forEach(d => { s += opening(d.rect, tr('门', 'D')); });
+  SLIDES.forEach(d => { s += opening(d.rect, tr('推拉', 'Sl')); });
+  WINS.forEach(r => { s += opening(r, tr('窗', 'W')); });
+
+  /* ①③ 家具尺寸 + 大件净距 */
+  for (const f of state.furniture){
+    if (ANNOT_SKIP.has(f.type)) continue;
+    const room = ROOMS.find(r => r.poly && inRoomPoly([f.cx, f.cy], r.poly));
+    const a = (f.rot || 0) * Math.PI/180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+    const hh = (f.w/2)*sn + (f.d/2)*c;                      // 旋转后的外接半高
+    let label = `${Math.round(f.w)}×${Math.round(f.d)}`;
+    /* 净距并到同一行：另起一行会在密集处与家具压在一起，
+     * 一行读完「多宽多深 + 离墙多远」，才是施工方想要的信息。 */
+    if (room?.poly && ANNOT_GAP.has(f.type)){
+      const gap = gapToRoom(f, room.poly);
+      if (Number.isFinite(gap) && gap > 60 && gap < 1500) label += ` · ${tr('离墙', 'gap')} ${Math.round(gap)}`;
+    }
+    s += `<text x="${f.cx}" y="${f.cy + hh + 5*k + fs}" font-size="${fs}" text-anchor="middle"
+      fill="${ink}" ${halo}>${label}</text>`;
+  }
+  g.innerHTML = s;
+  g.setAttribute('display', 'inline');
+}
+
+/** 点是否在房间多边形内（标注只关心「这件家具属哪间房」） */
+function inRoomPoly([px, py], poly){
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function renderGrid(){  $('#gGrid').innerHTML = `<rect x="-20000" y="-20000" width="55000" height="55000" fill="${ui.layers.grid ? 'url(#grid)' : 'transparent'}" data-bg="1"/>`;
 }
 
 function renderMeasure(){
@@ -311,7 +401,7 @@ function renderBackdrop(){
 }
 
 function renderAll(){
-  renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderSel(); renderPanel(); updateHeader();
+  renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderAnnot(); renderSel(); renderPanel(); updateHeader();
   window.View3D?.sync();
   window.dispatchEvent(new CustomEvent('floorplan:change'));
 }
@@ -631,7 +721,7 @@ function applyView(){
   const bar = viewCtl.scaleBar();
   $('#sbBar').style.width = bar.px + 'px';
   $('#sbText').textContent = bar.text;
-  renderSel(); renderMeasure();
+  renderSel(); renderMeasure(); renderAnnot();
 }
 function fitView(){ viewCtl.fit(plan.bounds, svg.clientWidth, svg.clientHeight); applyView(); }
 function zoomAt(ns, mx, my){ viewCtl.zoomAt(ns, mx, my); view = viewCtl.get(); applyView(); }
@@ -1260,6 +1350,14 @@ const CORE_API = Object.freeze({
     /* 编辑操作（替代外部直接 mutate） */
     setView: mode => setView(mode),
     is3D,
+    /* 施工标注：图纸交给施工方 / 设计师之前打开，导出 PNG 时一并带上 */
+    setAnnot: on => {
+      ui.layers.annot = on === undefined ? !ui.layers.annot : !!on;
+      document.querySelector('[data-layer="annot"]')?.classList.toggle('on', ui.layers.annot);
+      renderAnnot();
+      return ui.layers.annot;
+    },
+    getAnnot: () => !!ui.layers.annot,
     addFurniture(type, cx, cy, overrides = {}) { return addItem(furnitureEntry(type), cx, cy, overrides); },
     removeSelected: deleteSel,
     rotateSelected: rotateSel,

@@ -509,6 +509,9 @@ export const ROOM_TEMPLATES = Object.freeze({
   generic: [['cabinet', '储物柜'], ['plant', '绿植']],
 });
 
+/** 单个房间的家具占地上限：超过这个比例，体检会报「通道不足」 */
+export const DEFAULT_AREA_CAP = 0.55;
+
 /** 应该贴墙摆的类型（床 / 沙发 / 柜类 / 台面 / 洁具） */
 const WALL_TYPES = new Set(['bed', 'wardrobe', 'dresser', 'sofa', 'cornersofa', 'tvstand', 'bookshelf',
   'desk', 'counter', 'fridge', 'shoecab', 'cabinet', 'toilet', 'vanity', 'shower', 'bathtub',
@@ -644,9 +647,13 @@ function scorePlacement(item, spot, room, roomBox, placed) {
  *  不是「沿着墙往空位里塞」：床 / 沙发贴墙，床头柜挨着床，茶几对着沙发，
  *  电视柜在沙发对面，餐椅围着餐桌，水槽灶台落在台面上 —— 这些关系都在 RELATIONS 里。
  *  返回完整的新 state（可直接导入编辑器）。 */
-export function autoLayout(plan, { style = null, styleId = null } = {}) {
+export function autoLayout(plan, { style = null, styleId = null, templates = null, areaCap = DEFAULT_AREA_CAP } = {}) {
   if (!plan || !Array.isArray(plan.ROOMS)) throw new TypeError('Invalid plan');
   const theme = style ?? getStyle(styleId);
+  /* templates / areaCap 是「多方案」的旋钮（见 schemes.mjs）：
+   * 同一套摆放引擎，换清单与密度上限就能得到差异清晰的布局，
+   * 不必复制一份 700 行的摆放逻辑。缺省值等于旧行为。 */
+  const tpl = (kind, id) => templates?.[kind] ?? templates?.[id] ?? ROOM_TEMPLATES[kind] ?? ROOM_TEMPLATES.generic;
   const zones = openingZones(plan);
   const wins = plan?.WINS ?? [];
   const rooms = {};
@@ -662,7 +669,7 @@ export function autoLayout(plan, { style = null, styleId = null } = {}) {
   for (const room of plan.ROOMS) {
     if (room.counted === false) continue;                    // 飘窗台不摆家具
     const kind = roomKind(room.name, room.id);
-    const template = ROOM_TEMPLATES[kind] ?? ROOM_TEMPLATES.generic;
+    const template = tpl(kind, room.id);
     const roomBox = bboxOf(room.poly);
     const roomArea = polygonArea(room.poly);
     let used = 0;
@@ -670,8 +677,9 @@ export function autoLayout(plan, { style = null, styleId = null } = {}) {
     for (const [type, name] of template) {
       const item = catalogItem(type, name);
       if (!item) continue;
-      /* 房间塞到 55% 就停手：再摆下去体检会判「通道不足」，真人也不会这么放 */
-      if (roomArea > 0 && used / roomArea > 0.55) break;
+      /* 房间塞到 areaCap 就停手：再摆下去体检会判「通道不足」，真人也不会这么放。
+       * 「动线优先」方案把这个上限调低，房间自然留白更多。 */
+      if (roomArea > 0 && used / roomArea > areaCap) break;
 
       let best = null, bestScore = -Infinity;
       const mount = MOUNT_ON[type];

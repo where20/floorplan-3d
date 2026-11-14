@@ -720,6 +720,7 @@ body.cinema header,body.cinema aside,body.cinema footer,
 body.cinema #view3dTools,body.cinema #sceneBar,body.cinema #furnBar,
 body.cinema #dock,body.cinema #fab,body.cinema #scalebar,
 body.cinema #modehint,body.cinema #hint3d,body.cinema #busyVeil,
+body.cinema #matPanel,
 body.cinema #toast{display:none!important}
 
 #cineHud{position:absolute;inset:0;z-index:8;pointer-events:none}
@@ -743,8 +744,10 @@ body.cinema #toast{display:none!important}
 
 @media (max-width:700px){
   #sceneBar{bottom:calc(10px + env(safe-area-inset-bottom,0px));left:8px;right:8px;transform:none;max-width:none}
-  .sb-in{gap:4px;padding:4px;border-radius:13px}
-  .sb-set .btn{padding:5px 7px;font-size:11px}
+  .sb-in{gap:3px;padding:4px;border-radius:13px}
+  .sb-set{gap:1px}
+  .sb-set .btn{padding:5px 6px;font-size:11px}
+  .sb-sep{margin:0 1px}
   /* 只留「全屋 + 前两间房」：5 个机位 + 4 档光线在 390px 上排不下，
      靠横向滚动藏起来等于没有。 */
   #shotSet .btn:nth-child(n+4){display:none}
@@ -774,3 +777,171 @@ body.cinema #toast{display:none!important}
   cursor:pointer;padding:0;transition:transform .12s,box-shadow .12s}
 .swatch-row .sw:hover{transform:translateY(-1px);box-shadow:0 3px 8px rgba(60,45,30,.2)}
 .swatch-row .sw.on{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--accent)}
+
+/* ============================================================
+   三套方案对比（aside.right 卡片）
+   ------------------------------------------------------------
+   布局差异必须「一眼看出」，所以缩略图用同一套纸感色：
+   若三张图各带一套风格色，看起来像是配色不同而不是布局不同。
+   ============================================================ */
+.scheme-card{padding:12px 14px;border-bottom:1px solid var(--line)}
+.scheme-card h3{margin:0 0 4px;font-size:13px}
+.scheme-card h3 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:11px}
+.sc-hint{margin:0 0 8px;font-size:11.5px;line-height:1.5}
+.sc-tools{display:flex;gap:6px;margin-bottom:8px}
+.sc-tools .btn{flex:1;border:1px solid var(--line);background:#fff}
+.sc-tools .btn.primary{background:var(--accent);color:#fff;border-color:transparent}
+.sc-list{display:grid;gap:9px}
+.sc-card{border:1px solid var(--line);border-radius:11px;background:#fff;padding:9px;display:grid;gap:6px}
+.sc-hd{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  /* 全局 header{display:flex;padding;background;border-bottom} 会命中卡片里的 <header>，
+     必须显式覆盖，否则卡片内部会多出一条 8px 内边距 + 下边框的「假工具栏」 */
+  padding:0;background:none;border:0;grid-column:auto}
+.sc-id{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;
+  background:var(--teal);color:#fff;font-size:11px;font-weight:700}
+.sc-name{font-weight:600;font-size:12.5px}
+.sc-tag{width:100%;color:var(--muted);font-size:11px}
+.sc-thumb{width:100%;height:auto;max-height:132px;border-radius:8px;background:var(--paper);
+  border:1px solid #efe7d9;display:block;margin:0 auto}
+.sc-lead{margin:0;font-size:11.5px;line-height:1.55;color:#5d564c}
+.sc-facts{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--muted)}
+.sc-facts b{color:var(--ink);font-variant-numeric:tabular-nums}
+.sc-more{font-size:11.5px}
+.sc-more summary{cursor:pointer;color:var(--teal);font-weight:500}
+.sc-more dl{margin:6px 0 0;display:grid;grid-template-columns:auto 1fr;gap:3px 8px}
+.sc-more dt{color:var(--muted);font-size:11px}
+.sc-more dd{margin:0;line-height:1.5;color:#4f4840}
+.sc-checks{margin:6px 0 0;padding-left:16px;color:#5d564c}
+.sc-checks li{margin:2px 0}
+.sc-apply{padding:6px 10px;border-radius:8px;font-size:12px;justify-self:start}
+
+/* ============================================================
+   AI 效果对比台
+   ------------------------------------------------------------
+   全屏浮层（不是侧栏）：对比图要足够大，分割线才好拖。
+   左侧机位、中间画面对比、右侧提示词 —— 对应操作顺序。
+   ============================================================ */
+body.ac-open{overflow:hidden}
+#aiCompare{position:fixed;inset:0;z-index:120;display:grid;place-items:center;
+  background:rgba(30,26,21,.5);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);padding:2vmin}
+#aiCompare[hidden]{display:none}
+.ac-sheet{width:min(1240px,100%);max-height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);
+  background:var(--panel);border-radius:16px;box-shadow:0 24px 70px rgba(24,18,12,.34);overflow:hidden;
+  border:1px solid var(--line)}
+.ac-hd{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);
+  grid-column:auto;background:none}
+.ac-hd h3{margin:0;font-size:14px}
+.ac-hd p{margin:2px 0 0;font-size:11.5px;color:var(--muted)}
+.ac-hd-right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ac-hd-right .btn{border:1px solid var(--line);background:#fff;font-size:12px;padding:6px 11px;border-radius:8px}
+.ac-hd-right .btn:hover{background:#f6f0e6}
+.ac-hd-right .btn.primary{background:var(--accent);color:#fff;border-color:transparent}
+.ac-close{font-size:18px;line-height:1;padding:2px 9px!important;color:var(--muted)}
+.ac-body{display:grid;grid-template-columns:120px minmax(0,1fr) 320px;min-height:0}
+.ac-shots{display:flex;flex-direction:column;gap:6px;padding:12px 10px;border-right:1px solid var(--line);overflow:auto}
+.ac-shots .btn{display:flex;align-items:center;gap:5px;justify-content:flex-start;
+  border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 10px;font-size:12px}
+.ac-shots .btn:hover{background:#f6f0e6}
+.ac-shots .btn.on{background:var(--teal);color:#fff;border-color:transparent}
+.ac-dot{width:6px;height:6px;border-radius:50%;background:#e2d6c3;margin-left:auto;flex:none}
+.ac-dot.ai{background:#7fb08a;box-shadow:0 0 0 3px rgba(127,176,138,.22)}
+.ac-shots .btn.on .ac-dot{background:#fff}
+.ac-stage{display:grid;grid-template-rows:minmax(0,1fr) auto;padding:12px;min-width:0;background:var(--paper)}
+.ac-frame{position:relative;border-radius:12px;overflow:hidden;background:#e7e0d4;
+  border:1px solid var(--line);aspect-ratio:2/1;max-height:100%;cursor:col-resize;touch-action:none}
+.ac-frame:not(.has-ai){cursor:default}
+.ac-frame:not(.has-base):not(.has-ai){cursor:default}
+.ac-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.ac-img[hidden]{display:none}
+.ac-clip{position:absolute;inset:0;clip-path:inset(0 0 0 var(--ac-left,50%))}
+.ac-divider{position:absolute;top:0;bottom:0;width:2px;background:rgba(255,255,255,.95);
+  box-shadow:0 0 12px rgba(0,0,0,.35);pointer-events:none;transform:translateX(-1px)}
+.ac-divider i{position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px 0 0 -17px;
+  border-radius:50%;background:rgba(255,253,249,.96);border:1px solid rgba(60,45,30,.2);
+  box-shadow:0 4px 14px rgba(30,22,14,.28)}
+.ac-divider i::before{content:"↔";position:absolute;inset:0;display:grid;place-items:center;
+  font-size:15px;color:#5d564c}
+.ac-frame:not(.has-ai) .ac-divider{display:none}
+.ac-tag{position:absolute;bottom:10px;padding:4px 9px;border-radius:7px;font-size:11px;
+  background:rgba(22,19,16,.55);color:#fff;letter-spacing:.02em;pointer-events:none}
+.ac-tag-l{left:10px}
+.ac-tag-r{right:10px}
+.ac-empty{position:absolute;inset:0;display:grid;place-content:center;gap:5px;text-align:center;
+  color:var(--muted);font-size:12px;padding:20px;pointer-events:none}
+.ac-empty b{color:var(--ink);font-size:13px}
+.ac-empty[hidden]{display:none}
+.ac-meta{margin-top:8px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:16px}
+.ac-prompt{display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;gap:8px;
+  padding:12px 14px;border-left:1px solid var(--line);min-height:0}
+.ac-prompt h4{margin:0;font-size:12.5px}
+.ac-prompt h4 small{display:block;color:var(--muted);font-weight:400;font-size:11px;margin-top:2px}
+#acPrompt{width:100%;min-height:120px;resize:none;border:1px solid var(--line);border-radius:9px;
+  padding:9px 10px;font:11.5px/1.6 ui-monospace,Menlo,"PingFang SC",monospace;background:#fff;
+  color:#3c362e;-webkit-user-select:text;user-select:text}
+.ac-prompt-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ac-prompt-tools .btn{border:1px solid var(--line);background:#fff;font-size:12px;padding:6px 10px;border-radius:8px}
+.ac-prompt-tools .btn:hover{background:#f6f0e6}
+.ac-check{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer}
+.ac-note{margin:0;font-size:11px;line-height:1.55;color:var(--muted)}
+
+/* 场景条上的对比台入口：不做高饱和，避免与「出片」抢注意力 */
+.sb-ai{color:rgba(255,255,255,.82)!important;border:1px solid rgba(255,255,255,.22)!important;
+  border-radius:10px;padding:5px 10px!important;font-size:12px}
+.sb-ai:hover{background:rgba(255,255,255,.14)!important;color:#fff!important}
+
+@media (max-width:1000px){
+  .ac-body{grid-template-columns:96px minmax(0,1fr)}
+  .ac-prompt{grid-column:1/-1;border-left:0;border-top:1px solid var(--line);max-height:34vh}
+  #aiCompare{padding:0}
+  .ac-sheet{width:100%;height:100%;max-height:none;border-radius:0}
+}
+@media (max-width:700px){
+  .ac-body{grid-template-columns:1fr}
+  .ac-shots{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:8px}
+  .ac-shots .btn{flex:none}
+  .ac-hd{flex-wrap:wrap}
+  .ac-hd-right{margin-left:0;width:100%}
+  .ac-hd-right .btn{flex:1;justify-content:center}
+  .ac-tag{font-size:10px;bottom:6px}
+  .ac-divider i{width:28px;height:28px;margin:-14px 0 0 -14px}
+}
+
+/* ============================================================
+   3D 材质浮层（墙面漆 / 地板）
+   ------------------------------------------------------------
+   浮在场景条正上方：换墙色是「看着效果调」的动作，
+   面板必须在画面里，不能跳到侧栏去。
+   ============================================================ */
+#matPanel{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);z-index:7;
+  width:min(420px,calc(100% - 24px));padding:11px 12px 9px;border-radius:14px;
+  background:rgba(255,253,249,.97);border:1px solid var(--line);
+  box-shadow:0 16px 40px rgba(40,30,20,.2);display:grid;gap:9px}
+#matPanel[hidden]{display:none}
+.mp-sec small{display:block;color:var(--muted);font-size:11px;letter-spacing:.04em;margin-bottom:5px}
+.mp-row{display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+#mpFloor .mp-row{grid-template-columns:repeat(5,1fr)}
+.mp-sw{display:grid;gap:3px;justify-items:center;padding:5px 2px 4px;border:1px solid var(--line);
+  border-radius:9px;background:#fff;cursor:pointer;transition:border-color .15s,transform .12s}
+.mp-sw:hover{transform:translateY(-1px);border-color:#cfc2ab}
+.mp-sw i{width:100%;height:20px;border-radius:5px;background:var(--c);border:1px solid rgba(60,45,30,.14);display:block}
+.mp-sw span{font-size:10.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mp-sw.on{border-color:var(--teal);box-shadow:0 0 0 2px rgba(47,93,98,.18)}
+.mp-sw.on span{color:var(--teal);font-weight:600}
+.mp-note{margin:0;font-size:10.5px;color:var(--muted);line-height:1.5}
+.sb-mat{color:rgba(255,255,255,.82)!important;border:1px solid rgba(255,255,255,.22)!important;
+  border-radius:10px;padding:5px 9px!important;font-size:12px}
+.sb-mat:hover{background:rgba(255,255,255,.14)!important;color:#fff!important}
+.sb-mat.on{background:rgba(255,252,246,.95)!important;color:#2b2824!important;border-color:transparent!important}
+@media (max-width:700px){
+  /* 窄屏把材质面板压成两行色块：它浮在画面上，太高就把「换色看效果」这件事挡住了 */
+  #matPanel{bottom:calc(56px + env(safe-area-inset-bottom,0px));left:8px;right:8px;transform:none;width:auto;
+    padding:9px 10px 7px;gap:6px}
+  .mp-row,#mpFloor .mp-row{grid-template-columns:repeat(6,1fr);gap:4px}
+  .mp-sw{padding:4px 2px}
+  .mp-sw i{height:16px}
+  .mp-sw span{display:none}
+  /* 场景条在 390px 上塞不下「机位 + 光线 + 材质 + 对比 + 出片」，
+     材质与对比台只留图标：靠横向滚动藏起来等于没有 */
+  .sb-mat,.sb-ai{padding:5px 8px!important}
+  .sb-mat span,.sb-ai span{display:none}
+}

@@ -9,6 +9,12 @@ export {
   openingZones, ROOM_TEMPLATES, roomKind, catalogItem, UNDERLAY, TALL_TYPES,
 } from './play.mjs';
 
+/* 一套需求 → 多套差异清晰的平面方案（A 收纳 / B 动线 / C 采光） */
+export { buildSchemes, schemeCatalog } from './schemes.mjs';
+
+/* 机位 → 写实效果图提示词：把「3D 截图交给生图模型」这件事变成可复现的一步 */
+export { frame as shotFrame, prompt as shotPrompt, shots as planShots, frameSummary } from './ai-shot.mjs';
+
 /* 图片 → 户型：Agent 读图写 spec，这里把 spec 变成可注册的户型定义 */
 export {
   buildPlanFromSpec, validateSpec, mmPerPixelFromReference, rectToPoly,

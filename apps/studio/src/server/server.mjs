@@ -8,7 +8,7 @@ import { readVisionConfig, publicVisionStatus, requestVision } from './vision.mj
 import {
   challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
-  buildPlanFromSpec, planSummary,
+  buildPlanFromSpec, planSummary, buildSchemes, shotPrompt,
 } from '@floorplan/design-domain';
 
 const APP_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));   // apps/studio
@@ -107,8 +107,8 @@ async function handleApi(request, response, url, store) {
    * Agent / Skill 不必打开浏览器，POST 一个 state 就能体检、换风格、
    * 自动布置或一键修复；产出的 state 可直接经「导入方案」回到编辑器。
    *   GET  /api/play/styles                    → 9 套风格元数据
-   *   POST /api/play  {action, state, planId, styleId, spec}
-   *        inspect / style / auto / fix / report / from-spec
+   *   POST /api/play  {action, state, planId, styleId, spec, pose}
+   *        inspect / style / auto / fix / report / from-spec / schemes / shot-prompt
    *   from-spec 不需要已注册的户型：由图片描框 spec 现算户型 + 自动布置，
    *   返回的 bundle 可被编辑器「导入方案」直接打开（与浏览器工作台同源）。
    * -------------------------------------------------------------------- */
@@ -145,6 +145,34 @@ async function handleApi(request, response, url, store) {
         return sendJson(response, 200, { state: applyStyle(body.state, body.styleId) });
       case 'auto':
         return sendJson(response, 200, { state: autoLayout(plan, { styleId: body.styleId ?? null }) });
+      /* 三套差异方案：A 收纳 / B 动线 / C 采光。
+       * 返回完整 state，Agent 可以直接取其中一套落库或继续体检。 */
+      case 'schemes':
+        return sendJson(response, 200, {
+          schemes: buildSchemes(plan, { styleId: body.styleId ?? null, only: body.only ?? null })
+            .map(s => ({ id: s.id, name: s.name, tagline: s.tagline, lead: s.lead, brief: s.brief, metrics: s.metrics, state: s.state })),
+        });
+      /* 机位 → 写实效果图提示词。pose 必须显式给出：
+       * 机位选择依赖 3D 相机的净空判定，服务端不复制那套启发式，
+       * 免得浏览器与服务端各挑一个「最佳角落」，出图对不上。 */
+      case 'shot-prompt': {
+        const pose = body.pose;
+        if (!pose || !Array.isArray(pose.eye) || !Array.isArray(pose.look)) {
+          throw apiError('shot-prompt 需要 pose: {eye:[x,y], look:[x,y], eyeH?, fovH?, aspect?}', 400);
+        }
+        const state = body.state ?? autoLayout(plan, { styleId: body.styleId ?? null });
+        return sendJson(response, 200, {
+          prompt: shotPrompt({
+            plan, state, pose,
+            shotName: body.shotName ?? '机位',
+            shotKind: body.shotKind ?? 'whole',
+            mood: body.mood ?? 'noon',
+            hour: Number.isFinite(body.hour) ? body.hour : 10,
+            banner: body.banner !== false,
+            reference: body.reference ?? '',
+          }),
+        });
+      }
       case 'fix':
         return sendJson(response, 200, fixIssues(body.state, plan));
       case 'report':

@@ -15,6 +15,8 @@ import {
 } from '../../../packages/design-domain/src/play.mjs';
 import { getPlan, defaultState, listPlans } from '../../../packages/design-domain/src/plan/index.mjs';
 import { buildPlanFromSpec, planSummary } from '../../../packages/design-domain/src/photo-plan.mjs';
+import { buildSchemes } from '../../../packages/design-domain/src/schemes.mjs';
+import { prompt as shotPrompt } from '../../../packages/design-domain/src/ai-shot.mjs';
 
 const USAGE = `Floorplan Studio 设计玩法 CLI
 
@@ -22,6 +24,8 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
 
 命令：
   styles                        列出 9 套风格
+  schemes [--style <id>]        三套差异方案（A 收纳 / B 动线 / C 采光）
+  prompt --shot <name>          机位 → 写实效果图提示词（需 --eye / --look）
   from-spec --spec <path>       图片描框 spec → 户型 + 自动布置（给张图就出方案）
   inspect                       体检方案（默认用户型自带布置）
   fix                           一键修复可自动处理的问题
@@ -37,6 +41,14 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   --style / --id <id>  风格 id
   --out <path>         结果写到文件（from-spec 写方案包 bundle，可直接导入编辑器）
   --out-plan <path>    from-spec 额外把户型定义写成 JSON（供 --plan-file / data/plans 用）
+  --pick <A|B|C>       schemes 时只把这一套写成 --out（可直接导入编辑器）
+  --eye "x,y"          prompt 的眼睛位置（户型 mm 坐标）
+  --look "x,y"         prompt 的注视点（户型 mm 坐标）
+  --fov <deg>          prompt 的水平视场角，默认 72
+  --shot <name>        prompt 的机位名，例如「客厅横幅」
+  --room <id>          prompt 的机位所属房间 id（如 living），全屋俯瞰用 whole
+  --mood <id>          dawn / noon / dusk / night，默认 noon
+  --hour <n>           光照时刻，默认 10
   --json               只输出 JSON，不打印摘要
   --url <base>         走服务端 /api/play 而不是本地模块
 `;
@@ -218,8 +230,57 @@ async function main() {
     });
   }
 
-  if (cmd === 'report') {
-    if (opts.url) {
+  /* 三套差异方案：一次给出「收纳 / 动线 / 采光」三种取舍。
+   * --pick 把选中那套写成可导入的快照，客户拍板后直接进编辑器。 */
+  if (cmd === 'schemes') {
+    const styleId = opts.style ?? opts.id ?? null;
+    if (styleId && !getStyle(styleId)) throw new Error(`未知风格 "${styleId}"，先跑 styles 看可用 id`);
+    const schemes = opts.url
+      ? (await viaHttp(opts.url, 'schemes', { planId, styleId })).schemes
+      : buildSchemes(plan, { styleId });
+    const pick = opts.pick ? schemes.find(s => s.id === String(opts.pick).toUpperCase()) : null;
+    if (opts.pick && !pick) throw new Error(`没有方案 "${opts.pick}"，可选 A / B / C`);
+    const rows = schemes.map(s =>
+      `  ${s.id}  ${s.name.padEnd(8, '　')} ${String(s.metrics.furniture).padStart(3)} 件 · 柜体 ${String(s.metrics.storage).padStart(4)} ㎡ · 体检 ${s.metrics.score} ${s.metrics.grade}`
+      + `\n     ${s.tagline}`).join('\n');
+    return emit({
+      opts, data: { schemes }, outPayload: pick ? pick.state : { schemes },
+      human: `🧭 三套方案（${plan.meta?.name ?? planId}）\n${rows}`
+        + (pick ? `\n✅ 已选 ${pick.id}「${pick.name}」` : '\n用 --pick A|B|C --out plan.json 把其中一套写成可导入的快照'),
+    });
+  }
+
+  /* 机位 → 写实效果图提示词。pose 必须显式给：机位是「拍什么」的唯一依据，
+   * 由 3D 场景（或调用方）决定，CLI 不猜。 */
+  if (cmd === 'prompt') {
+    const parseXY = (raw, flag) => {
+      if (!raw) throw new Error(`prompt 需要 ${flag} "x,y"（户型 mm 坐标）`);
+      const nums = String(raw).split(/[, ]+/).map(Number);
+      if (nums.length < 2 || nums.some(n => !Number.isFinite(n))) throw new Error(`${flag} 需要 "x,y" 两个数字`);
+      return [nums[0], nums[1]];
+    };
+    const pose = {
+      eye: parseXY(opts.eye, '--eye'),
+      look: parseXY(opts.look, '--look'),
+      eyeH: Number(opts.eyeH ?? 1.5),
+      fovH: Number(opts.fov ?? 72),
+    };
+    const text = opts.url
+      ? (await viaHttp(opts.url, 'shot-prompt', {
+        planId, state: snapshot, pose, shotName: opts.shot ?? '机位',
+        shotKind: opts.room ?? 'whole', mood: opts.mood ?? 'noon', hour: Number(opts.hour ?? 10),
+      })).prompt
+      : shotPrompt({
+        plan, state: snapshot, pose,
+        shotName: opts.shot ?? '机位', shotKind: opts.room ?? 'whole',
+        mood: opts.mood ?? 'noon', hour: Number(opts.hour ?? 10),
+        banner: opts.banner !== 'false',
+        reference: opts.reference ?? '',
+      });
+    return emit({ opts, data: { prompt: text }, human: text });
+  }
+
+  if (cmd === 'report') {    if (opts.url) {
       const data = await viaHttp(opts.url, 'report', { state: snapshot, planId });
       return emit({ opts, data, human: `📋 体检 ${data.report.score} 分 · ${data.styles.length} 套风格 · ${data.challenges.length} 个挑战` });
     }
