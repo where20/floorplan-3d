@@ -42,7 +42,7 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               211 tests
+  test/*.test.mjs               292 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
@@ -663,6 +663,124 @@ Split across two files on purpose:
 `build3d` and `parts` are mutually exclusive: giving both throws at registration time, so
 "the spec was ignored" never becomes a debugging session. Full syntax, shape table and
 worked examples: [`docs/model-dsl.md`](docs/model-dsl.md).
+
+### Parametric furniture (`core/parts-param.mjs`)
+
+A part program with hard-coded numbers makes exactly one object. Beds come in 1.8 / 1.5 /
+1.2 m, sofas in two- and three-seat, wardrobes in 2.0 / 1.2 m — rewriting the spec per
+size is busywork, and exactly where an LLM quietly miscalculates.
+
+So a spec may write **expressions** instead of numbers:
+
+```js
+parts: {
+  height: 620,
+  vars: { pillowN: '$w>1400 ? 2 : 1' },
+  parts: [
+    { name: 'quilt',  shape: 'rbox', size: ['$w-20', 120, '$d*0.62'], at: [0, 600, '$d*0.16'] },
+    { name: 'pillow', shape: 'rbox', size: ['$w-300', 120, 380],
+      at: [0, 640, '-200'], repeat: { count: '$pillowN', step: [420, 0, 0] } },
+  ],
+}
+```
+
+`$w` / `$d` / `$h` come from the piece's actual placed size; `spec.vars` may add more
+(they may reference `$w` and each other, in order). The expression grammar is deliberately
+narrow — arithmetic, comparison, `&&` / `||` / `!`, `cond ? a : b` — and is parsed by
+a hand-written recursive-descent parser, **not** `eval` or `new Function`: a spec may come
+from an LLM or a user, so it must not be able to reach the host.
+
+A small whitelist of pure functions is available — `min` `max` `abs` `floor` `ceil` `round`
+`clamp` — because arithmetic alone cannot express "this dimension may not go below X". A
+sofa cushion sized `($w-2*$armW-40)/$seats-20` goes negative on a narrow sofa, and every
+validator accepts a negative number, so the model just turns into a ghost. `max(60, …)`
+fixes it in one line. Namespaced forms (`Math.max`) are deliberately rejected, and so is any
+name outside the whitelist.
+
+| File | Role |
+| --- | --- |
+| `core/parts-param.mjs` | expression parser + evaluator — no `three` import, pure |
+| `view3d/parts-kit.mjs` | 34 ready-made parametric specs + the size→furniture factory |
+| `view3d/parts-kit-reg.mjs` | registers them into the plugin table — **the only registration path** |
+| `view3d/parts-samples.mjs` | finer 2D glyphs for three of them; registers nothing itself |
+
+**Why the kit is a factory, not a catalogue.** The built-in `buildFurniture` switch already
+covers every category the kit does — adding the 34 as library entries would double the
+furniture list for no gain. What the built-ins cannot do is *change shape with size*: the
+built-in bed is "a 1.8 m bed's appearance", so dragging it to 2200 mm just stretches the
+mattress while the pillows stay at two. The DSL bed re-segments. So:
+
+- `buildParametric(type, {w, d, …})` → a `state.furniture` entry sized as asked.
+- `parametrizeSpec(type, {w, d, h})` → the evaluated spec, no `three` involved.
+
+**One registration path per type.** `registerFurnitureType` throws on a duplicate, and the
+caller catches it — so a second registration of the same type produces a single
+`already registered` warning and is then silently dropped. That is how `parts-samples.mjs`
+once shadowed three kit pieces (side table / floor lamp / bookshelf) with its own
+hard-coded specs: the *parametric* versions never took effect, and the only symptom was a
+warning that looked harmless. The samples now contribute glyphs only.
+
+**Counts must follow the count.** Declaring `basins: '$w>1100 ? 2 : 1'` and then writing the
+parts as fixed `basin` / `basin2` leaves the variable decorative: a single-basin vanity
+grows a second basin and a second tap. Size-dependent multiplicity belongs in
+`repeat.count`. `test/parts-count.test.mjs` sweeps all 34 pieces over a 9×4 grid of sizes
+to catch both that and negative dimensions.
+
+### 3D verification without a browser (`test/parts-three.test.mjs`)
+
+Expanding a spec proves the *description* is well-formed; it says nothing about the
+*geometry*. The real failure mode is silent: a `$h` fallback of `0` makes the fridge
+`$h-60` become `-60`, and every validator accepts it — the model just collapses.
+
+`test/three-resolver.mjs` maps the bare specifier `three` onto the vendored copy
+(`apps/studio/vendor/three/`) through a loader hook, so Node can run the real
+`view3d/parts.mjs` build path. The test then asserts every one of the 34 pieces builds a
+non-empty `THREE.Group`, has no non-finite vertex, and measures close to `spec.height`.
+
+`View3D.furnitureBox(fid)` exposes the same measurement in the live scene (world-space
+bounding box, metres) — comparing "2.24 m" against "2.08 m" is far more reliable than
+eyeballing a screenshot.
+
+## One-click photoreal renders (`server/imagegen.mjs`)
+
+The repository already had "freeze a 3D shot → per-piece furniture prompt"
+(`ai-shot.mjs`), but the last mile was manual: copy the prompt, switch to another site,
+paste, wait, upload the result back. Losing focus at any step wastes the whole prompt.
+
+`POST /api/image` closes that loop: base image + prompt → one call → a photoreal render
+that lands on the right half of the comparison board. The 3D freeze frame is passed as
+`reference`, which makes it an **image-to-image** request — the composition stays
+anchored to the base image instead of the model re-arranging the room.
+
+```bash
+curl -X POST http://127.0.0.1:3000/api/image \
+  -H 'content-type: application/json' \
+  -d '{"prompt":"…","reference":"data:image/jpeg;base64,…","aspectRatio":"2:1"}'
+```
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/image/status` | `{configured, provider, model, local, hint, setup}` — never the key |
+| `POST /api/image` | `{prompt, reference?, aspectRatio?, n?}` → `{images:[{dataUrl}]}` |
+
+**Credential isolation is the same rule as `vision.mjs`, without exception.** The
+endpoint is off by default: an online deployment must inject `FLOORPLAN_IMAGE_API_KEY`,
+and only `scripts/start-local-ai.mjs` — which sets `FLOORPLAN_IMAGE_LOCAL=1` — falls back
+to the local `MINIMAX_API_KEY`. `npm start` never reads the developer's key. When the
+service is not configured the UI shows a **copy-pasteable** env-var recipe, never a bare
+"disabled".
+
+Two provider-specific traps are handled in `imagegen.mjs`:
+
+- **A partial failure still returns HTTP 200.** `data[]` is inspected item by item;
+  anything carrying `error` is reported as a failure rather than counted as a success.
+- **The endpoint is not idempotent.** A client-side timeout does not cancel the upstream
+  job, and the upstream still bills it — so `requestImage` never retries.
+
+`readImageConfig` also refuses to hand the local MiniMax key to another provider: with
+`FLOORPLAN_IMAGE_PROVIDER=sensenova`, `FLOORPLAN_IMAGE_LOCAL=1` is ignored, because a
+MiniMax key against SenseNova is a 401 that looks like a misconfiguration.
+
 
 ## 3D model export
 

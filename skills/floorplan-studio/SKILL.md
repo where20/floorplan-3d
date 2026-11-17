@@ -56,6 +56,25 @@ node "$S" schedule --state plan.json --format csv --out 报价.csv
 # 分享卡数据（评分 · 面积 · 造价 · 风格 · 房间表；网页端同一份会画成竖版 PNG）
 node "$S" share --state plan.json                             # Markdown 文案
 node "$S" share --state plan.json --format json --author "某某工作室"
+
+# 一键生成写实效果图（需服务端已配置生图密钥；CLI 不直连上游）
+node "$S" image --url http://127.0.0.1:3000 \
+  --prompt prompt.md --out render.png                         # 提示词可以是文件
+```
+
+### 一键生图需要服务端配好密钥
+
+`image` 走服务端代理，**密钥只在服务端**，CLI 本地直连反而会把密钥带出进程。
+
+| 场景 | 怎么配 |
+| --- | --- |
+| 线上部署 | 在平台环境变量里加 `FLOORPLAN_IMAGE_API_KEY`（可选 `FLOORPLAN_IMAGE_PROVIDER` / `_BASE_URL` / `_MODEL`） |
+| 本机开发 | `npm run start:local` —— 会读 `~/.zshenv` 里的 `MINIMAX_API_KEY`，只在那一个进程里生效 |
+
+没配时 CLI 会直接告诉你缺哪个变量，不会白等一次请求。查当前状态：
+
+```bash
+curl -s http://127.0.0.1:3000/api/image/status   # {configured, provider, model, local, hint}
 ```
 
 可选参数：
@@ -77,6 +96,9 @@ node "$S" share --state plan.json --format json --author "某某工作室"
 | `--eye "x,y"` / `--look "x,y"` | `prompt` 的眼睛位置与注视点，户型 mm 坐标（浏览器里由机位给出） |
 | `--room <id>` / `--shot <name>` | `prompt` 的机位所属房间与机位名 |
 | `--fov <deg>` / `--mood <id>` / `--hour <n>` | `prompt` 的视场角（默认 72）、光线档位（dawn/noon/dusk/night）、时刻 |
+| `--prompt <text\|file>` | `image` 的提示词（文本或文件路径）；文件内容整体作为提示词 |
+| `--reference <dataURL>` | `image` 的参考图（3D 定格底图）。给了就是图生图，构图能对齐原图 |
+| `--ratio <X:Y>` / `--n <count>` | `image` 的画幅比例（默认 2:1）与出图张数（默认 1） |
 | `--json` | 只输出 JSON，不打印人类可读摘要（给 Agent / 管道用） |
 | `--url <base>` | 走服务端 `POST /api/play`（默认直接 import 本地纯函数，无需启动服务） |
 

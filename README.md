@@ -35,6 +35,8 @@
 - **定格**：按 2:1 横幅 + 水平 72° 定格当前机位（默认按面积取客厅 / 主卧 / 子女房 / 小孩房 + 全屋斜视，也能用「自由机位」定格你转到的任意角度），底图与机位元数据（眼高、注视点、视场角、光线、时刻）一起保存
 - **提示词**：按机位自动生成可直接粘贴的整段提示词 —— 构图锁定 / 墙体门窗宽度 / **逐件家具在画面中的方位与尺寸**（左中右 × 前中远景都是算出来的，不是形容词堆砌）/ 材质色名 / 光线 / 「不要出现」清单。多个机位共用一套软装时，勾「作为主图参照」会追加「同一套住宅、同一天拍摄」
 - **对照**：上传 AI 效果图后与 3D 定格左右拖动分割线对比，材质、光影、布局差在哪一眼可见；「导出对比图」把左右合成一张带角标的 PNG，可直接发客户
+- **一键生成**（新）：点「✨ 一键生成写实效果图」→ 服务端把当前机位的 3D 定格当**参考图**送去图生图（构图对齐原图），生成结果自动落到右半边、分割线归到 50%，拖动即可对照。**默认关闭**：密钥只在服务端，前端永远拿不到；未配置时面板直接给可照抄的环境变量示例 —— 线上加 `FLOORPLAN_IMAGE_API_KEY`，本机跑 `npm run start:local`（只在那个进程里读 `~/.zshenv` 的 `MINIMAX_API_KEY`，不外传）
+- 也能走 CLI：`node skills/floorplan-studio/scripts/play.mjs image --url http://127.0.0.1:3000 --prompt prompt.md --out render.png`（必须带 `--url`，生图密钥不下发到 CLI 进程）
 - 底图与 AI 图按「户型 + 机位」存入 IndexedDB（不占 localStorage 方案存档），刷新后还在
 
 **方案与统计**
@@ -185,6 +187,31 @@ FloorplanCore.plugins.registerFurnitureType({
 八个基本形状（`box` / `rbox` / `cyl` / `lathe` / `rod` / `blob` / `ring` / `shell`）、
 阵列、镜像、材质写法和常见报错见 [`docs/model-dsl.md`](docs/model-dsl.md)。
 家具库里「参数化 · 零件程序」分组的边几 / 落地灯 / 书架就是三份可以直接改的样例。
+
+### 参数化零件程序（一份母版 → 多种实际尺寸）
+
+规格里可以写**表达式**而不是死数字，家具按实际摆放的宽 / 深 / 高实时求值 —— 一份母版派生出 1.2m 床和 2.2m 床，而不是两份文件：
+
+```js
+parts: {
+  height: 800,
+  vars: { boardH: 1000, doors: '$w>1200 ? 3 : 2' },
+  parts: [
+    { name: 'board', shape: 'rbox', size: ['$w', '$boardH', 30], at: [0, '$boardH/2', 0] },
+    { name: 'door',  shape: 'rbox', size: ['($w-60)/$doors-14', '$h-230', 20],
+      at: ['-$w/2+30+($w-60)/$doors/2', 100, '$d/2-8'],
+      repeat: { count: '$doors', step: ['($w-60)/$doors', 0, 0] } },
+  ],
+}
+```
+
+- 变量：`$w` `$d` 来自家具实际摆放尺寸，`$h` 缺省取 `spec.height`（三个都不能被 `spec.vars` 覆盖）
+- 语法：`+ - * / %`、括号、比较（`< <= > >= == !=`）、逻辑（`&& || !`）、三元（`cond ? a : b`）；自定义变量写在 `spec.vars`（值也可以是表达式）
+- **白名单函数**：`min` `max` `abs` `floor` `ceil` `round` `clamp` —— 用来写「尺寸不能小于某值」（`max(60, $w-90)`）；刻意不提供 `Math.max` 这种带命名空间的形式
+- 可用在标量（`r/r2/h/t/radius/R/seg/count`）、向量（`size/at/rot/a/b`）、`profile` 与 `repeat.{count,radius,step}`
+- 求值器是自研词法 + 递归下降解析器，**不用 `eval` / `new Function`** —— spec 可能来自 LLM 或用户输入
+- 件数随尺寸变的零件用 `repeat.count`，不要靠「把尺寸写成 0 来隐藏」——展开校验会直接拒绝 0 尺寸零件
+- 仓库自带 **34 件参数化套件**（`apps/studio/src/client/view3d/parts-kit.mjs`）：床 / 衣柜 / 沙发 / 餐桌 / 冰箱 / 洗衣机… 另有**工厂** `buildParametric(type, {w,d,h})` 可按尺寸现造一件
 
 需要按家具实际宽深动态变形、或用贴图与发光材质时，再写 `build3d(f, ctx)`（完整签名见
 [ARCHITECTURE.md](ARCHITECTURE.md)）。两者二选一。

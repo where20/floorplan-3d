@@ -20,6 +20,8 @@
 | 改清单报价（面积/地面/造价） | `packages/design-domain/src/schedule.mjs`（唯一算式，网页/HTTP/CLI 共用） |
 | 改分享卡（评分+面积+风格） | `packages/design-domain/src/share.mjs`（数据）+ `apps/studio/src/client/share-card.js`（画图） |
 | 改机位提示词（写实效果图） | `packages/design-domain/src/ai-shot.mjs`；相机侧在 `scene3d.js` 的 `shotInfo/capture` |
+| 改一键生图（效果图代理） | `apps/studio/src/server/imagegen.mjs`（凭据隔离 + 三家协议差异）+ `ai-compare.js` 的 `generate` |
+| 加参数化家具（按尺寸变形） | `apps/studio/src/client/core/parts-param.mjs`（表达式 + 白名单函数）+ `view3d/parts-kit.mjs`（34 份 spec + 工厂）+ `view3d/parts-kit-reg.mjs`（**唯一注册路径**） |
 | 改图片识图 | `packages/design-domain/src/photo-vision.mjs`（纯前端信号处理，不联网） |
 | 改房间几何（图 → 户型） | `packages/design-domain/src/photo-plan.mjs` |
 | 改 2D 渲染 | `apps/studio/src/client/editor.mjs` + `render/*.mjs` |
@@ -39,6 +41,7 @@ window.FloorplanCore = { api, view, plugins }
 window.View3D = { enter, exit, sync, shot, groundAt, modelFile, modelStats, formats, available,
                   cinema, shotTo, setMood, shot2x, getMood,          // 观赏 / 出片
                   capture, shotInfo, shotName, shotList,              // 机位定格（给 AI 效果对比台）
+                  furnitureBox, debug, pickAt, probe,                 // 量家具尺寸 / 诊断
                   setWall, setFloor, wallPresets, floorPresets, getMaterial,  // 墙面漆 / 地板
                   toggleDevice, setDevice, deviceState, isDevice, devices, actorState }  // 电器开关
 window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打开过对比台之后才有
@@ -82,13 +85,33 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
 19. 新增前端模块若在顶部就调用 `render()`，辅助函数要用 `function` 声明（可提升），
     用 `const` 会 TDZ 报错、首屏整张卡空白。
 20. 巡检按钮时先把 `window.confirm` 换掉：原生确认框会挂起 `Runtime.evaluate`，整个脚本卡死。
+21. **参数化家具的 `$h` 兜底必须是 `spec.height`，不能是 0**：冰箱「$h-60」会变成 -60，
+    而展开校验发现不了（-60 是合法数字），只有真建出 mesh 量包围盒才知道它塌了。
+22. 「按件数分」的零件要用 `repeat.count`，不要写 `door / door2 / door3` 三条：
+    那样 1 扇门的小衣柜会多出两扇悬在柜体外的门（同样是合法零件，校验查不出来）。
+23. **零件程序里不能靠「尺寸归零」来隐藏零件**：展开校验会拒绝 0 尺寸零件（它就该拒绝）。
+    要按条件增减，用 `repeat.count` 或条件表达式。
+24. 生图接口**部分失败仍返回 HTTP 200**：`data[]` 要逐项查 `error`。
+25. 生图接口**非幂等**：客户端超时后上游仍会生成并计费，绝不自动重试。
+26. 本机凭据只对 minimax 生效：`FLOORPLAN_IMAGE_PROVIDER=sensenova` 时
+    `FLOORPLAN_IMAGE_LOCAL=1` 会被忽略（别把 A 家的钥匙插到 B 家的锁上）。
+27. 请求体超限要在**收之前**按 `Content-Length` 拒掉：收到一半抛错会中断连接，
+    客户端等不到 413，表现成「请求卡住」。
+28. **同一个 `type` 只能有一条注册路径**：两处都注册同名家具时，后一条被 catch 吞成
+    `already registered` 警告，看着无害，实际是「参数化版被写死版顶掉了」。
+    现在 `parts-kit-reg.mjs` 是唯一注册路径，`parts-samples.mjs` 只提供 2D 图例。
+29. **尺寸表达式可能算出负数**：沙发坐垫 `($w-2*$armW-40)/$seats-20` 在窄沙发下是负的，
+    展开校验会拒（它就该拒）。用 `max(60, …)` 兜底 —— 这也是白名单函数存在的理由。
+30. 条件变量必须真的控制 `repeat.count`：声明了 `basins: '$w>1100 ? 2 : 1'`
+    却把零件写成 `basin / basin2` 两条固定的 = 变量形同虚设，单盆柜会多出一个盆 + 一根龙头。
+    `test/parts-count.test.mjs` 在 36 档尺寸网格上扫这件事。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # http://127.0.0.1:3000
-pnpm test           # 211 条，纯函数为主，Node 直跑
+pnpm test           # 292 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
 ```
 

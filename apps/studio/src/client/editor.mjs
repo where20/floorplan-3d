@@ -39,8 +39,10 @@ import { buildPlanFromSpec, planSummary } from '@floorplan/design-domain/photo-p
 /* 方案清单 / 报价：面积、地面材料、家具与造价。
  * 算式放领域层，网页属性面板、清单卡片、HTTP /api/play、Skill CLI 共用一份。 */
 import { buildSchedule } from '@floorplan/design-domain/schedule';
-/* 零件程序家具：示例家具本身就是 spec，注册后直接出现在家具库 */
-import { registerSampleParts } from './view3d/parts-samples.mjs';
+/* 参数化家具套件：34 件 spec，能按实际尺寸实例化（被子分段、枕头增减）。
+ * ⚠️ 这是**唯一**的零件程序注册路径 —— parts-samples 只提供更细的 2D 图例，
+ *    自己不再注册（同名 type 抢注册位会让后一条被静默丢弃）。 */
+import { registerKitParts } from './view3d/parts-kit-reg.mjs';
 
 const i18n = createI18n();
 const tr = (zh, en) => i18n.tr(zh, en);
@@ -1522,8 +1524,10 @@ window.FloorplanCore = Object.freeze({
 });
 
 i18n.apply(document); syncFullscreen();
-/* 参数化家具（零件程序）先登记，再建家具库，否则第一次打开抽屉里没有它们 */
-registerSampleParts(core_plugin.registerFurnitureType);
+/* 参数化家具（零件程序）先登记，再建家具库，否则第一次打开抽屉里没有它们。
+ * ⚠️ 注册只有这一条路径：parts-samples 与 parts-kit 有三件同名（边几 / 落地灯 / 书架），
+ *    两边都注册会让后一条被静默丢弃 —— 参数化版就等于没生效。 */
+registerKitParts(core_plugin.registerFurnitureType);
 buildDefs(); buildLib(); renderOpenings(); renderDims();
 $('#tip').textContent = TIPS()['2d'];
 fitView(); renderAll();

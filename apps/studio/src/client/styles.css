@@ -921,6 +921,22 @@ body.ac-open{overflow:hidden}
 .ac-check{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer}
 .ac-note{margin:0;font-size:11px;line-height:1.55;color:var(--muted)}
 
+/* 一键生成写实效果图 */
+.ac-gen{display:grid;gap:6px;padding-top:8px;border-top:1px dashed var(--line)}
+.ac-gen-btn{width:100%;border:1px solid transparent;background:var(--accent);color:#fff;
+  font-size:12.5px;padding:9px 12px;border-radius:9px;font-weight:600}
+.ac-gen-btn:hover:not(:disabled){filter:brightness(1.06)}
+.ac-gen-btn:disabled{opacity:.5;cursor:not-allowed}
+.ac-gen .muted{font-size:11px}
+.ac-gen-guide{margin-top:2px}
+.ac-gen-guide summary{cursor:pointer;font-size:11.5px;color:var(--ink);font-weight:600}
+.ac-guide-h{margin:9px 0 4px;font-size:11px;font-weight:600;color:var(--ink)}
+.ac-env{margin:0;padding:8px 9px;border-radius:8px;background:#f6f2ea;border:1px solid var(--line);
+  font:11px/1.65 ui-monospace,Menlo,"PingFang SC",monospace;color:#4a443b;overflow-x:auto;white-space:pre}
+.ac-guide-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.ac-guide-row .btn{border:1px solid var(--line);background:#fff;font-size:11.5px;padding:5px 9px;border-radius:8px}
+.ac-guide-note{margin:6px 0 0;font-size:10.5px;line-height:1.55;color:var(--muted)}
+
 /* 场景条上的对比台入口：不做高饱和，避免与「出片」抢注意力 */
 .sb-ai{color:rgba(255,255,255,.82)!important;border:1px solid rgba(255,255,255,.22)!important;
   border-radius:10px;padding:5px 10px!important;font-size:12px}

@@ -276,7 +276,14 @@ function buildFurniture(f){
   }
   /* 声明式零件程序（{ parts: spec }）—— 与 build3d 同级，二选一 */
   if (isPartsSpec(plugin?.parts)){
-    return finalizeFurniture(buildParts(plugin.parts, { name: plugin.type }), f);
+    /* 参数化家具：按这一件的实际尺寸求值一次。
+     * 一份 spec 做出 1.8 / 1.5 / 1.2 m 三种床，靠的就是这一步。
+     * 高度不传 —— buildParts 会自己用 spec.height，
+     * 这里传一遍等于把同一个值抄两遍，多一处写错的机会。 */
+    return finalizeFurniture(buildParts(plugin.parts, {
+      name: plugin.type,
+      w: f.w, d: f.d,
+    }), f);
   }
   return finalizeFurniture(buildFurnitureBuiltin(f), f);
 }
@@ -2081,6 +2088,21 @@ window.View3D = {
     return out;
   },
   getMood:() => ({ mood:opt.mood, hour:opt.hour, night:opt.night, cine:opt.cine, shot:curShot }),
+  /* 家具的世界坐标包围盒（米）：量「这件家具到底多大」用。
+   * 参数化家具（dsl-*）的意义就在这里 —— 换个尺寸建出来的几何必须真的变了。
+   * 自动化验证靠它，比截图比对稳得多（截图看不出 2.08m 还是 2.24m）。 */
+  furnitureBox: fid => {
+    const g = furnG.children.find(o => o.userData.fid === fid);
+    if (!g) return null;
+    g.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(g);
+    if (!Number.isFinite(bb.min.x)) return null;
+    return {
+      min: [bb.min.x, bb.min.y, bb.min.z],
+      max: [bb.max.x, bb.max.y, bb.max.z],
+      size: [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z],
+    };
+  },
   /* 诊断用：确认家具组是否真的立起来了（切 2D/3D 的动画状态机最容易在这里出错） */
   debug:() => ({ grow, furnGrow, furnCount:furnG.children.length, furnVisible:furnG.visible,
                  furnScaleY:furnG.scale.y, anim:!!anim, fly:!!fly, raf:!!raf, active, inited,

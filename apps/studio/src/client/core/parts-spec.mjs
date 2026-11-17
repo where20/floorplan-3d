@@ -26,6 +26,12 @@ export const PARTS_VERSION = 1;
 /** 支持的零件形状（每个都对应 view3d/parts.mjs 里的一个构造分支） */
 export const SHAPES = Object.freeze(['box', 'rbox', 'cyl', 'lathe', 'rod', 'blob', 'ring', 'shell']);
 
+/* 参数化字段：值可以是数字，也可以是 '$w' 这类表达式（core/parts-param.mjs 求值）。
+ * 模板在参数化之前也要能通过校验 —— 否则「一份 spec 多种尺寸」根本没法校验。 */
+const isNumOrExpr = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.includes('$'));
+const isVecOrExpr = (v, n) => Array.isArray(v) && v.length === n && v.every(x => isNumOrExpr(x));
+const isProfileOrExpr = v => Array.isArray(v) && v.length >= 2 && v.every(p => isVecOrExpr(p, 2));
+
 /** 每个形状的必填参数：用于给 LLM / 用户一条明确的报错，而不是静默画出空网格 */
 const REQUIRED = {
   box:   [['size', 'vec3']],
@@ -43,7 +49,14 @@ const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every(isNum);
 const isProfile = v => Array.isArray(v) && v.length >= 2 && v.every(p => isVec(p, 2));
 const isRadii = v => isNum(v) || isVec(v, 3);
 
-const TYPES = { vec3: v => isVec(v, 3), vec2: v => isVec(v, 2), num: isNum, profile: isProfile, radii: isRadii };
+/* 校验用的类型判定：数字或表达式都算合法（模板阶段的 $w 还没求值） */
+const TYPES = {
+  vec3: v => isVec(v, 3) || isVecOrExpr(v, 3),
+  vec2: v => isVec(v, 2) || isVecOrExpr(v, 2),
+  num: v => isNum(v) || isNumOrExpr(v),
+  profile: v => isProfile(v) || isProfileOrExpr(v),
+  radii: v => isRadii(v) || isNumOrExpr(v) || isVecOrExpr(v, 3),
+};
 
 /**
  * 校验一份 spec，返回错误数组（空数组 = 合法）。
@@ -64,16 +77,17 @@ export function validateSpec(spec) {
         errors.push(`${at} 不是对象`);
         return;
       }
-      if (part.at !== undefined && !isVec(part.at, 3)) errors.push(`${at}.at 必须是 [x,y,z]`);
-      if (part.rot !== undefined && !isVec(part.rot, 3)) errors.push(`${at}.rot 必须是 [rx,ry,rz]（度）`);
+      if (part.at !== undefined && !(isVec(part.at, 3) || isVecOrExpr(part.at, 3))) errors.push(`${at}.at 必须是 [x,y,z]`);
+      if (part.rot !== undefined && !(isVec(part.rot, 3) || isVecOrExpr(part.rot, 3))) errors.push(`${at}.rot 必须是 [rx,ry,rz]（度）`);
       if (part.mirror !== undefined && !['x', 'z', 'xz'].includes(part.mirror)) {
         errors.push(`${at}.mirror 只能是 'x' | 'z' | 'xz'`);
       }
       if (part.repeat !== undefined) {
         const rp = part.repeat;
-        if (!rp || typeof rp !== 'object' || !isNum(rp.count) || rp.count < 1) errors.push(`${at}.repeat.count 必须是 ≥1 的数`);
+        const countOk = isNum(rp?.count) ? rp.count >= 1 : isNumOrExpr(rp?.count);
+        if (!rp || typeof rp !== 'object' || !countOk) errors.push(`${at}.repeat.count 必须是 ≥1 的数`);
         else if (isNum(rp.radius)) { /* 圆周均布，无需 step */ }
-        else if (!isVec(rp.step ?? [0, 0, 0], 3)) errors.push(`${at}.repeat.step 必须是 [dx,dy,dz]`);
+        else if (!(isVec(rp.step ?? [0, 0, 0], 3) || isVecOrExpr(rp.step ?? [0, 0, 0], 3))) errors.push(`${at}.repeat.step 必须是 [dx,dy,dz]`);
       }
 
       // 组：递归
@@ -130,12 +144,48 @@ function canonical(v) {
  *   · repeat 复制：给了 step 就线性阵列，给了 radius 就绕 Y 轴均布；
  *   · mirror 把 at 的 x / z 取反各来一份（不做负缩放，避免导出时法线翻转）；
  *   · 顺序恒定：先本体，再 repeat，再 mirror —— 保证指纹之外的输出也可复现。
+ *
+ * ⚠️ spec 里若还有未求值的 '$' 表达式，这里会直接报错 ——
+ *    几何层只认数字，表达式必须先经 core/parts-param.mjs 的 parametrize() 求值。
  */
 export function expandSpec(spec) {
   const errors = validateSpec(spec);
   if (errors.length) throw new Error(errors.join('；'));
+  const leftovers = findExprLeaves(spec);
+  if (leftovers.length) {
+    throw new Error(`还有没求值的表达式：${leftovers.slice(0, 5).join('、')}${leftovers.length > 5 ? ' …' : ''}（先跑 parametrize()）`);
+  }
   const out = [];
   walk(spec.parts, { at: [0, 0, 0], rot: [0, 0, 0], material: spec.material ?? null }, out, '');
+  return out;
+}
+
+/** 找出 spec 里还没求值的表达式（用于给出明确报错） */
+function findExprLeaves(spec) {
+  const out = [];
+  const walkParts = parts => {
+    for (const p of parts ?? []) {
+      if (Array.isArray(p.parts)) { walkParts(p.parts); continue; }
+      for (const key of ['size', 'at', 'rot', 'a', 'b']) {
+        const v = p[key];
+        if (Array.isArray(v)) {
+          for (const x of v) if (typeof x === 'string' && x.includes('$')) out.push(`${p.name ?? '?'}.${key}=${x}`);
+        }
+      }
+      for (const key of ['r', 'r2', 'h', 't', 'radius', 'R', 'seg', 'count']) {
+        const v = p[key];
+        if (typeof v === 'string' && v.includes('$')) out.push(`${p.name ?? '?'}.${key}=${v}`);
+      }
+      if (p.repeat && typeof p.repeat === 'object') {
+        if (typeof p.repeat.count === 'string' && p.repeat.count.includes('$')) out.push(`${p.name ?? '?'}.repeat.count=${p.repeat.count}`);
+        if (typeof p.repeat.radius === 'string' && p.repeat.radius.includes('$')) out.push(`${p.name ?? '?'}.repeat.radius=${p.repeat.radius}`);
+        if (Array.isArray(p.repeat.step)) {
+          for (const x of p.repeat.step) if (typeof x === 'string' && x.includes('$')) out.push(`${p.name ?? '?'}.repeat.step`);
+        }
+      }
+    }
+  };
+  walkParts(spec?.parts);
   return out;
 }
 

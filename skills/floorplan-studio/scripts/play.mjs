@@ -30,6 +30,7 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   schedule [--format md|csv]    方案清单 / 报价（面积 · 地面 · 家具 · 造价）
   share [--format md|json]      分享卡数据（评分 · 面积 · 造价 · 风格 · 房间表）
   prompt --shot <name>          机位 → 写实效果图提示词（需 --eye / --look）
+  image --prompt <text|file>    一键生成写实效果图（需 --url，密钥只在服务端）
   from-spec --spec <path>       图片描框 spec → 户型 + 自动布置（给张图就出方案）
   inspect                       体检方案（默认用户型自带布置）
   fix                           一键修复可自动处理的问题
@@ -55,6 +56,10 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   --fov <deg>          prompt 的水平视场角，默认 72
   --shot <name>        prompt 的机位名，例如「客厅横幅」
   --room <id>          prompt 的机位所属房间 id（如 living），全屋俯瞰用 whole
+  --prompt <text|file> image 的提示词（文本或文件路径）
+  --reference <path>   image 的参考图（3D 定格底图，dataURL 或图片路径）
+  --ratio <X:Y>        image 的画幅比例，默认 2:1
+  --n <count>          image 的出图张数，默认 1
   --mood <id>          dawn / noon / dusk / night，默认 noon
   --hour <n>           光照时刻，默认 10
   --json               只输出 JSON，不打印摘要
@@ -333,6 +338,54 @@ async function main() {
         reference: opts.reference ?? '',
       });
     return emit({ opts, data: { prompt: text }, human: text });
+  }
+
+  /* 一键生成写实效果图（走服务端，密钥只在服务端）。
+   * ⚠️ 必须 --url：生图要真实调上游 API，密钥只在服务端环境变量里，
+   *    CLI 本地直连反而会把密钥带出进程 —— 那是红线，不能绕。
+   *    提示词可以直接用 `prompt` 命令的输出。 */
+  if (cmd === 'image') {
+    if (!opts.url) throw new Error('image 需要 --url http://127.0.0.1:3000（生图密钥只在服务端，CLI 不直连上游）');
+    const promptText = opts.prompt ? String(opts.prompt) : await readFile(resolve(opts.prompt), 'utf8');
+    if (!promptText.trim()) throw new Error('image 需要 --prompt <提示词文本或文件路径>');
+    /* 先探一下服务端配没配 —— 没配就早点说清楚，别让人等 30 秒才报 503 */
+    const base = opts.url.replace(/\/$/, '');
+    const status = await (await fetch(`${base}/api/image/status`)).json();
+    if (!status.configured) {
+      throw new Error(`服务端未启用一键生图：${status.hint ?? '需要 FLOORPLAN_IMAGE_API_KEY'}`
+        + `\n  线上：加环境变量 FLOORPLAN_IMAGE_API_KEY`
+        + `\n  本机：npm run start:local（会读 ~/.zshenv 的 MINIMAX_API_KEY）`);
+    }
+    const res = await fetch(`${base}/api/image`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: promptText,
+        reference: opts.reference ?? null,
+        aspectRatio: opts.ratio ?? '2:1',
+        n: Number(opts.n) || 1,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${data.message ?? data.error ?? '生图失败'}`);
+    const first = data.images?.[0];
+    if (!first?.dataUrl) throw new Error('生图服务没有返回可用图片');
+    /* --out 写 PNG（dataURL → 二进制），而不是把 dataURL 塞进 JSON。
+     * 不能走 emit()：它会把 out 写成 JSON，把刚存好的 PNG 覆盖掉。 */
+    let wrote = '';
+    if (opts.out) {
+      const file = resolve(opts.out);
+      const buf = Buffer.from(first.dataUrl.split(',')[1] ?? '', 'base64');
+      await writeFile(file, buf);
+      wrote = file;
+    }
+    const note = data.failures?.length ? `（${data.failures.length} 项失败）` : '';
+    const summary = { images: data.images?.length ?? 0, provider: data.provider, model: data.model, failures: data.failures ?? [] };
+    if (opts.json) console.log(JSON.stringify(summary, null, 2));
+    else {
+      console.log(`✨ 已生成 ${summary.images} 张写实效果图${note}（${data.provider} · ${data.model}）`
+        + (wrote ? `\n📄 已写出 ${wrote}` : '\n（加 --out <file.png> 把第一张存成 PNG）'));
+    }
+    return;
   }
 
   if (cmd === 'report') {    if (opts.url) {

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ProjectStore } from './project-store.mjs';
 import { loadPlansFromDir, listPlans, getPlan } from './plan-store.mjs';
 import { readVisionConfig, publicVisionStatus, requestVision } from './vision.mjs';
+import { readImageConfig, publicImageStatus, requestImage } from './imagegen.mjs';
 import {
   challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
@@ -17,7 +18,13 @@ const APP_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));   //
 const ROOT = resolve(APP_ROOT, '../../');                                    // workspace 根
 const DATA_FILE = resolve(APP_ROOT, 'data/projects.json');
 const PLANS_DIR = resolve(APP_ROOT, 'data/plans');
+/* 请求体上限。
+ * 默认 4MB：普通 JSON（快照、玩法请求）用这个就够。
+ * 图片端点（/api/vision 与 /api/image）必须放宽 —— 它们要收 dataURL，
+ * 8MB 字符 ≈ 6MB 二进制，卡在 4MB 的话图片永远传不进来，
+ * 上限卡在正文而不是图片上。 */
 const MAX_BODY_BYTES = 4_000_000;
+const MAX_IMAGE_BODY_BYTES = 12_000_000;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -93,7 +100,7 @@ async function handleApi(request, response, url, store) {
       error.exposeMessage = true;
       throw error;
     }
-    const body = await readJsonBody(request);
+    const body = await readJsonBody(request, MAX_IMAGE_BODY_BYTES);
     const spec = await requestVision({
       config,
       image: body.image,
@@ -102,6 +109,51 @@ async function handleApi(request, response, url, store) {
       totalWidthM: Number(body.totalWidthM) || 8,
     });
     return sendJson(response, 200, { spec, provider: config.provider, model: config.model });
+  }
+
+  /* ---- 可选「一键生成写实效果图」（默认关闭，密钥只在服务端） ----------
+   * 把「3D 定格 + 逐件家具提示词 → 写实效果图」这最后一公里接上：
+   * 不用再复制提示词、切网站、粘贴、等生成、手动传回来。
+   *   GET  /api/image/status → { configured, provider, label, model, hint }
+   *   POST /api/image {prompt, reference?, aspectRatio?, n?} → { images:[dataURL] }
+   * reference 给了就是图生图：3D 定格当参考图，构图能对齐原图。
+   * -------------------------------------------------------------------- */
+  if (url.pathname === '/api/image/status' && method === 'GET') {
+    return sendJson(response, 200, publicImageStatus(readImageConfig()));
+  }
+  if (url.pathname === '/api/image' && method === 'POST') {
+    const config = readImageConfig();
+    if (!config.configured) {
+      const error = apiError(publicImageStatus(config).hint, 503);
+      error.exposeMessage = true;
+      throw error;
+    }
+    const body = await readJsonBody(request, MAX_IMAGE_BODY_BYTES);
+    const result = await requestImage({
+      config,
+      prompt: body.prompt,
+      reference: body.reference ?? null,
+      aspectRatio: body.aspectRatio ?? '2:1',
+      n: Number(body.n) || 1,
+    });
+    /* 统一成 dataURL 回给浏览器：有的上游给 url（24 小时过期）、有的给 b64_json，
+     * 前端不该为两种形态写两套逻辑。 */
+    const images = [];
+    for (const img of result.images) {
+      if (img.base64) {
+        images.push({ dataUrl: `data:image/png;base64,${img.base64}`, size: img.size, revisedPrompt: img.revisedPrompt });
+      } else if (img.url) {
+        const fetched = await fetchImageAsDataUrl(img.url);
+        if (fetched) images.push({ dataUrl: fetched, size: img.size, revisedPrompt: img.revisedPrompt });
+      }
+    }
+    if (!images.length) throw apiError('生图服务返回了图片，但都取不回来，请重试', 502);
+    return sendJson(response, 200, {
+      images,
+      failures: result.failures,
+      provider: config.provider,
+      model: config.model,
+    });
   }
 
   /* ---- 设计玩法 API --------------------------------------------------
@@ -244,14 +296,30 @@ async function handleApi(request, response, url, store) {
   return sendJson(response, 404, { error: 'not_found' });
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, limit = MAX_BODY_BYTES) {
+  /* ⚠️ 超限要在**收之前**就拒掉，不能收到一半才抛：
+   *    收到一半抛错会中断连接，客户端还在往上传，
+   *    结果是它永远等不到 413 —— 表现成「请求卡住」而不是「被拒绝」。
+   *    Content-Length 就在请求头里，直接比它最干脆。 */
+  const declared = Number(request.headers['content-length'] ?? 0);
+  if (Number.isFinite(declared) && declared > limit) {
+    const error = new Error('Payload too large');
+    error.statusCode = 413;
+    error.exposeMessage = true;
+    throw error;
+  }
+
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > limit) {
+      /* 没有 Content-Length（分块上传）才会走到这里：
+       * 把剩下的请求体读干净再抛，客户端才能正常收到 413。 */
       const error = new Error('Payload too large');
       error.statusCode = 413;
+      error.exposeMessage = true;
+      try { for await (const _ of request) { /* drain */ } } catch { /* 连接已断，无所谓 */ }
       throw error;
     }
     chunks.push(chunk);
@@ -276,6 +344,21 @@ function validateSnapshot(snapshot) {
 /** 客户端错误：外层 catch 会按 statusCode 原样回传 message */
 function apiError(message, statusCode = 422) {
   return Object.assign(new Error(message), { statusCode });
+}
+
+/** 把上游给的图片 URL 取回来转成 dataURL。
+ *  上游返回的 URL 只在 24 小时内有效，浏览器可能跨域取不到，
+ *  所以在服务端取一次再回给前端 —— 前端只认 dataURL 一种形态。 */
+async function fetchImageAsDataUrl(url, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(url);
+    if (!response.ok) return null;
+    const type = response.headers.get('content-type') || 'image/png';
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return `data:${type};base64,${buffer.toString('base64')}`;
+  } catch {
+    return null;
+  }
 }
 
 /* 即使路径落在静态根内，这些文件也不该对外暴露（包清单、锁文件、存档数据、点文件）。

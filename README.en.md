@@ -34,6 +34,8 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - **Freeze**: 2:1 banner at 72° horizontal FOV, from the four largest rooms, the overview, or a free camera you orbited to. Pose metadata (eye height, look-at, FOV, mood, hour) is kept with the image
 - **Prompt**: generated per shot — composition lock, wall / opening widths, every piece of furniture with its on-screen position and real dimensions (left/centre/right × foreground/mid/background is computed, not adjectives), material colour names, light, and a "do not" list. Tick "use as reference" to keep upholstery consistent across shots of the same home
 - **Compare**: upload the AI render and drag the divider; export a merged PNG with corner labels
+- **One-click generate**: hit "✨ Generate photoreal render" and the server sends the frozen frame to the image model as a *reference image* (image-to-image, so the composition matches the original). The result lands on the right half with the divider at 50%. **Off by default** — the key only ever lives on the server, the browser never sees it. When it is not configured the panel prints a copy-pasteable snippet: add `FLOORPLAN_IMAGE_API_KEY` online, or run `npm run start:local` locally (that process alone reads `MINIMAX_API_KEY` from `~/.zshenv`, nothing leaves the machine)
+- CLI works too: `node skills/floorplan-studio/scripts/play.mjs image --url http://127.0.0.1:3000 --prompt prompt.md --out render.png` (`--url` is required — the key is never handed to the CLI process)
 - Base / AI pairs live in IndexedDB per plan + shot, so they survive a reload without touching the localStorage plan autosave
 
 **Plans & Statistics**
@@ -179,7 +181,35 @@ It shows up in the drawer immediately, and the 2D glyph, 3D model and export all
 Eight primitives (`box` / `rbox` / `cyl` / `lathe` / `rod` / `blob` / `ring` / `shell`),
 arrays, mirroring, materials and error messages: [`docs/model-dsl.md`](docs/model-dsl.md).
 The "参数化 · 零件程序" group in the library (side table / floor lamp / bookshelf) is three
-editable samples. Use `build3d(f, ctx)` only when the shape must react to the item's real
+editable samples.
+
+### Parametric part programs (one master → many real sizes)
+
+A spec may hold **expressions** instead of fixed numbers, so the piece reshapes itself to the
+width / depth / height it was actually placed at — one master yields both a 1.2 m and a 2.2 m bed:
+
+```js
+parts: {
+  height: 800,
+  vars: { boardH: 1000, doors: '$w>1200 ? 3 : 2' },
+  parts: [
+    { name: 'board', shape: 'rbox', size: ['$w', '$boardH', 30], at: [0, '$boardH/2', 0] },
+    { name: 'door',  shape: 'rbox', size: ['($w-60)/$doors-14', '$h-230', 20],
+      at: ['-$w/2+30+($w-60)/$doors/2', 100, '$d/2-8'],
+      repeat: { count: '$doors', step: ['($w-60)/$doors', 0, 0] } },
+  ],
+}
+```
+
+- Variables: `$w` and `$d` come from the item's placed size, `$h` defaults to `spec.height` (none of the three can be shadowed by `spec.vars`)
+- Syntax: `+ - * / %`, parentheses, comparisons (`< <= > >= == !=`), logic (`&& || !`), ternary (`cond ? a : b`); custom variables live in `spec.vars` and their values may themselves be expressions
+- **Whitelisted functions**: `min` `max` `abs` `floor` `ceil` `round` `clamp` — for "this dimension may not go below X" (`max(60, $w-90)`). Namespaced forms like `Math.max` are deliberately not provided
+- Usable in scalars (`r/r2/h/t/radius/R/seg/count`), vectors (`size/at/rot/a/b`), `profile` and `repeat.{count,radius,step}`
+- The evaluator is a hand-written lexer + recursive-descent parser — **no `eval` / `new Function`**, because a spec may come from an LLM or from user input
+- Parts whose count depends on size use `repeat.count`; never hide a part by writing its size as 0 — the expansion check rejects zero-sized parts outright
+- The repo ships a **34-piece parametric kit** (`apps/studio/src/client/view3d/parts-kit.mjs`): bed / wardrobe / sofa / dining table / fridge / washer… plus a **factory** `buildParametric(type, {w,d,h})` that builds one on demand
+
+Use `build3d(f, ctx)` only when the shape must react to the item's real
 width and depth, or needs textures / emissive materials.
 
 ## Customizing the Floor Plan

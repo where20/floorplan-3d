@@ -122,6 +122,7 @@ const PANEL_HTML = `
         <label class="ac-check"><input type="checkbox" id="acRef"> 作为主图参照</label>
       </div>
       <p class="ac-note">勾选后，提示词会要求「与主图同一套住宅、同一天拍摄」，适合在同一个空间连出多张图时保证软装一致。</p>
+      <div class="ac-gen" id="acGen"></div>
     </aside>
   </div>
 </div>`;
@@ -143,6 +144,8 @@ function mount() {
     prompt: '',
     split: 0.5,
     planId: '',
+    imageStatus: null,        // /api/image/status 的结果
+    generating: false,
   };
   box._api = api;
 
@@ -164,6 +167,7 @@ function mount() {
     api.split = cur.ai ? api.split : 1;
     api.paint();
     api.paintMeta(cur);
+    api.paintGenState();
   };
 
   api.paint = () => {
@@ -191,6 +195,122 @@ function mount() {
       bits.push(tr('⚠ AI 图来自改动前的方案，重新定格再对比更准', '⚠ AI image is from an earlier layout — capture again to compare'));
     }
     $('#acMeta').textContent = bits.join(' · ');
+  };
+
+  /* ---------------- 一键生成写实效果图（服务端代理，密钥不进浏览器） ---------------- */
+
+  /** 探测生图服务状态：未配置不能只说一句「没开」，得告诉站长往哪儿填什么 */
+  api.loadImageStatus = async () => {
+    try {
+      const res = await fetch('/api/image/status');
+      api.imageStatus = res.ok ? await res.json() : { configured: false };
+    } catch {
+      api.imageStatus = { configured: false };
+    }
+    api.renderGen();
+    return api.imageStatus;
+  };
+
+  /** 已配置：给一个按钮 + 来源标记（本机凭据标「仅本地」） */
+  api.renderGen = () => {
+    const host = $('#acGen');
+    if (!host) return;
+    const st = api.imageStatus;
+    if (!st) { host.innerHTML = '<small class="muted">…</small>'; return; }
+    if (!st.configured) { api.renderGenOff(host, st); return; }
+    const tag = `${st.label ?? st.provider ?? ''} · ${st.model ?? ''}` + (st.local ? ` · ${tr('仅本地', 'local only')}` : '');
+    host.innerHTML = `
+      <button class="btn ac-gen-btn" id="acGenerate">✨ ${escapeHtml(tr('一键生成写实效果图', 'Generate the render'))}</button>
+      <small class="muted">${escapeHtml(tag)}</small>
+      <p class="ac-note">${escapeHtml(tr('用当前机位的定格底图 + 提示词生成写实图，自动回到右半边对比。',
+      'Uses this shot\'s frozen base image + prompt, and drops the result on the right half.'))}</p>`;
+    host.querySelector('#acGenerate').addEventListener('click', () => api.generate());
+    api.paintGenState();
+  };
+
+  /** 没有底图就没法做图生图 —— 按钮置灰并说清楚为什么，别让人点了才报错 */
+  api.paintGenState = () => {
+    const btn = $('#acGenerate');
+    if (!btn || api.generating) return;
+    const cur = api.data.get(api.shotId) || {};
+    btn.disabled = !cur.base;
+    btn.title = cur.base ? '' : tr('先点右上「定格这个机位」，拿一张底图来当参考', 'Capture this shot first — the base image is the reference');
+  };
+
+  /** 未配置：给出可照抄的配置指引（与图片工作台的 AI 精修同一套规矩） */
+  api.renderGenOff = (host, st) => {
+    const setup = st.setup ?? {};
+    const envExample = Array.isArray(setup.envExample) ? setup.envExample : [];
+    const envText = envExample.map(e => `${e.name}=${e.value}`).join('\n');
+    host.innerHTML = `
+      <p class="ac-note">✨ ${escapeHtml(tr('一键生成未启用 —— 手动复制提示词到生图网站仍然可用，不配也能玩。',
+      'One-click generation is off — copying the prompt to your own image tool still works.'))}</p>
+      <details class="ac-gen-guide">
+        <summary>${escapeHtml(tr('怎么开启？线上 / 本机两种配法（含示例）', 'How to enable it — online & local (with examples)'))}</summary>
+        <p class="ac-guide-h">${escapeHtml(tr('① 线上部署：在发布平台的环境变量里加这几行', '① Online: add these to your platform\'s env vars'))}</p>
+        <pre class="ac-env">${escapeHtml(envText)}</pre>
+        <div class="ac-guide-row">
+          <button class="btn ac-copy" data-copy-env>${escapeHtml(tr('复制示例', 'Copy example'))}</button>
+          <span class="ac-guide-note">${escapeHtml(tr('只有 FLOORPLAN_IMAGE_API_KEY 是必填，其余走默认值。',
+            'Only FLOORPLAN_IMAGE_API_KEY is required; the rest fall back to defaults.'))}</span>
+        </div>
+        <p class="ac-guide-h">${escapeHtml(tr('② 本机开发：直接跑这条命令', '② Local dev: run this'))}</p>
+        <pre class="ac-env">${escapeHtml(setup.localCommand || 'npm run start:local')}</pre>
+        <p class="ac-guide-note">${escapeHtml(tr('它会读你 ~/.zshenv 里的 MINIMAX_API_KEY，只在那一个进程里生效，不打印、不落盘。',
+          'It reads MINIMAX_API_KEY from your ~/.zshenv for that one process only — never printed, never written to disk.'))}</p>
+        <p class="ac-guide-note">${escapeHtml(tr('⚠️ 线上只认 FLOORPLAN_IMAGE_*：别把本机的 MINIMAX_API_KEY 搬到服务器，那个变量在 npm start 下被刻意忽略。',
+          '⚠️ Online only FLOORPLAN_IMAGE_* counts: never copy your local MINIMAX_API_KEY to a server — it is deliberately ignored under npm start.'))}</p>
+        <p class="ac-guide-note">${escapeHtml(tr('配好后重启服务，访问 /api/image/status 看到 "configured": true 即生效，刷新本页就有按钮。',
+          'Restart the service, then open /api/image/status — "configured": true means it took effect; reload this page to get the button.'))}</p>
+      </details>`;
+    host.querySelector('[data-copy-env]')?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(envText);
+        core.toast(tr('已复制配置示例', 'Example copied'));
+      } catch {
+        core.toast(tr('复制失败，请手动选中上面的文本', 'Copy failed — select the text above'));
+      }
+    });
+  };
+
+  /**
+   * 生成一张写实效果图。
+   * 底图当参考图（image-to-image）传上去，构图能对齐 3D 定格 ——
+   * 只传提示词的话模型会自己重排，滑动对比就对不上了。
+   */
+  api.generate = async () => {
+    if (api.generating) return;
+    const cur = api.data.get(api.shotId) || {};
+    if (!cur.base) { core.toast(tr('先定格一张 3D 底图', 'Capture a 3D base image first')); return; }
+    const prompt = api.buildPrompt();
+    if (!prompt) { core.toast(tr('这个机位还没有提示词，先定格一次', 'No prompt for this shot — capture it first')); return; }
+    const btn = $('#acGenerate');
+    api.generating = true;
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ ' + tr('生成中（约 30–120 秒）…', 'Generating (about 30–120 s)…'); }
+    try {
+      const res = await fetch('/api/image', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt, reference: cur.base, aspectRatio: `${CAPTURE_ASPECT}:1`, n: 1 }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+      const img = data.images?.[0];
+      if (!img?.dataUrl) throw new Error(tr('服务没有返回可用图片', 'The service returned no usable image'));
+      const next = { ...cur, ai: img.dataUrl, aiHash: cur.layoutHash || stateHash(), ts: Date.now() };
+      api.data.set(api.shotId, next);
+      api.split = 0.5;
+      api.render();
+      api.refreshShots();
+      await idbSet(`${api.planId}:${api.shotId}`, next);
+      const extra = data.failures?.length ? `（${data.failures.length} 项失败）` : '';
+      core.toast(tr(`✨ 写实效果图已生成${extra}，左右拖动分割线对比`, `✨ Render ready${extra} — drag the divider`));
+    } catch (error) {
+      console.error(error);
+      core.toast(`${tr('生成失败', 'Generation failed')}：${error.message}`);
+    } finally {
+      api.generating = false;
+      api.renderGen();
+    }
   };
 
   /** 生成提示词：机位元数据 + 当前方案 + 风格 */
@@ -271,6 +391,8 @@ function mount() {
       const keep = api.shotId && document.querySelector(`#acShots [data-shot="${api.shotId}"]`);
       await api.selectShot(keep ? api.shotId : (document.querySelector('#acShots [data-shot]')?.dataset.shot || 'whole'));
       api.prefetch();
+      /* 生图服务状态异步探测：不让它挡住面板打开 */
+      api.loadImageStatus();
     } finally {
       api.opening = false;
     }

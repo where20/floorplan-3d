@@ -36,6 +36,9 @@ export function registerFurnitureType(def) {
     /* 零件程序（core/parts-spec.mjs）：声明式写法，比 build3d 短得多，
      * LLM 能整段写出来。有 parts 时 3D 走 view3d/parts.mjs，build3d 不参与。 */
     parts: def.parts ? Object.freeze({ ...def.parts }) : null,
+    /* 尺寸可变的零件程序：摆进去时按实际 w/d 求值一次，
+     * 一份 spec 就能做出 1.8 m / 1.5 m 两张床。 */
+    parametric: def.parametric === true,
   }));
   emit('furniture-type', type);
   return furnitureTypes.get(type);
