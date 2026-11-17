@@ -17,6 +17,7 @@ import { getPlan, defaultState, listPlans } from '../../../packages/design-domai
 import { buildPlanFromSpec, planSummary } from '../../../packages/design-domain/src/photo-plan.mjs';
 import { buildSchemes } from '../../../packages/design-domain/src/schemes.mjs';
 import { buildSchedule, scheduleToMarkdown, scheduleToCsv } from '../../../packages/design-domain/src/schedule.mjs';
+import { buildShareBundle } from '../../../packages/design-domain/src/share.mjs';
 import { prompt as shotPrompt } from '../../../packages/design-domain/src/ai-shot.mjs';
 
 const USAGE = `Floorplan Studio 设计玩法 CLI
@@ -27,6 +28,7 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   styles                        列出 9 套风格
   schemes [--style <id>]        三套差异方案（A 收纳 / B 动线 / C 采光）
   schedule [--format md|csv]    方案清单 / 报价（面积 · 地面 · 家具 · 造价）
+  share [--format md|json]      分享卡数据（评分 · 面积 · 造价 · 风格 · 房间表）
   prompt --shot <name>          机位 → 写实效果图提示词（需 --eye / --look）
   from-spec --spec <path>       图片描框 spec → 户型 + 自动布置（给张图就出方案）
   inspect                       体检方案（默认用户型自带布置）
@@ -45,6 +47,9 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   --out-plan <path>    from-spec 额外把户型定义写成 JSON（供 --plan-file / data/plans 用）
   --pick <A|B|C>       schemes 时只把这一套写成 --out（可直接导入编辑器）
   --format <md|csv>    schedule 的输出格式，默认 md（--out 写文本，不是 JSON）
+  --format <md|json>   share 的输出格式，默认 md（--out 写文本，不是 JSON）
+  --lang <zh|en>       share 的文案语言，默认 zh
+  --author <name>      share 的署名（显示在卡片页脚）
   --eye "x,y"          prompt 的眼睛位置（户型 mm 坐标）
   --look "x,y"         prompt 的注视点（户型 mm 坐标）
   --fov <deg>          prompt 的水平视场角，默认 72
@@ -255,6 +260,28 @@ async function main() {
     if (opts.out) await writeFile(resolve(opts.out), `${text}\n`, 'utf8');
     if (opts.json) console.log(JSON.stringify(data, null, 2));
     else console.log(text + (opts.out ? `\n📄 已写出 ${resolve(opts.out)}` : ''));
+    return;
+  }
+
+  /* 分享卡：把评分 / 面积 / 造价 / 风格 / 房间表打成一包数据 + 可直接发的文案。
+   * 网页端同一份数据会画成竖版 PNG；CLI 只给数据与文案（不画图）。 */
+  if (cmd === 'share') {
+    const format = String(opts.format ?? 'markdown').toLowerCase();
+    if (!['markdown', 'md', 'json'].includes(format)) {
+      throw new Error(`--format 只支持 md / json，收到 "${opts.format}"`);
+    }
+    const lang = opts.lang === 'en' ? 'en' : 'zh';
+    const data = opts.url
+      ? await viaHttp(opts.url, 'share', { state: snapshot, planId, lang, author: opts.author ?? '' })
+      : buildShareBundle({ plan, state: snapshot, lang, author: opts.author ?? '' });
+    if (format === 'json') {
+      if (opts.out) await writeFile(resolve(opts.out), JSON.stringify(data, null, 2) + '\n', 'utf8');
+      console.log(JSON.stringify(data, null, 2));
+      return;
+    }
+    const text = data.markdown ?? '';
+    if (opts.out) await writeFile(resolve(opts.out), `${text}\n`, 'utf8');
+    console.log(text + (opts.out ? `\n📄 已写出 ${resolve(opts.out)}` : ''));
     return;
   }
 

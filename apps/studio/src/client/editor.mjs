@@ -1027,23 +1027,41 @@ addEventListener('pointercancel', e => endLibDrag(e, false));
 
 /* ======================= 导入导出 ======================= */
 function download(name, blob){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
-function exportPNG(){
-  if (is3D()) return window.View3D.shot();
-  const clone = svg.cloneNode(true), W = 3200, H = Math.round(W*BOUNDS.h/BOUNDS.w);
-  clone.setAttribute('viewBox', `${BOUNDS.x} ${BOUNDS.y} ${BOUNDS.w} ${BOUNDS.h}`);
+
+/* 把当前 SVG 画布光栅化成 Canvas。
+ * 以前这里写死了一个全局常量 BOUNDS，那是 legacy-core.js 里的老坐标，
+ * 那个文件在重构时被删掉了 —— 于是「导出图片」从那天起就一直在抛
+ * ReferenceError。现在统一用 plan.bounds（由户型 EXTENT 派生），
+ * 新增户型不用改这里。 */
+function planCanvas(W = 3200){
+  const b = plan.bounds;
+  const H = Math.round(W * b.h / b.w);
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('viewBox', `${b.x} ${b.y} ${b.w} ${b.h}`);
   clone.setAttribute('width', W); clone.setAttribute('height', H);
   clone.querySelector('#gSel').innerHTML = '';
   clone.querySelector('#gGrid').innerHTML = `<rect x="-20000" y="-20000" width="55000" height="55000" fill="${ui.layers.grid?'url(#grid)':'#f7f4ee'}"/>`;
   const bg = document.createElementNS('http://www.w3.org/2000/svg','rect');
   Object.entries({x:-20000,y:-20000,width:55000,height:55000,fill:'#f7f4ee'}).forEach(([k,v]) => bg.setAttribute(k,v));
   clone.insertBefore(bg, clone.querySelector('#gGrid'));
-  const img = new Image();
-  img.onload = () => {
-    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    cv.getContext('2d').drawImage(img, 0, 0, W, H);
+  const src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      cv.getContext('2d').drawImage(img, 0, 0, W, H);
+      resolve(cv);
+    };
+    img.onerror = () => reject(new Error(tr('图纸光栅化失败', 'Failed to rasterize the plan')));
+    img.src = src;
+  });
+}
+
+function exportPNG(){
+  if (is3D()) return window.View3D.shot();
+  planCanvas(3200).then(cv => {
     cv.toBlob(b => download(tr('户型装修方案', 'floor-plan-design') + '.png', b));
-  };
-  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
+  }).catch(err => toast(tr('导出失败：', 'Export failed: ') + (err?.message || err)));
 }
 
 /* 3D 模型导出：墙体 + 门窗 + 家具，单位米。菜单里只在 3D 段出现，
@@ -1301,11 +1319,18 @@ const CORE_API = Object.freeze({
     /* 户型 / 库 */
     getPlans: () => listPlans(),
     getPlanId: () => plan.id,
+    /* 当前户型定义（ROOMS / WALLS / meta / bounds）。
+     * 分享卡、导出、Agent 都要读当前户型的几何，只有 id 不够用。 */
+    getPlan: () => plan,
     switchPlan,
     getLibrary: () => ({ mats: MATS, library: LIB, nolabel: [...NOLABEL] }),
     /* 方案清单 / 报价：面积、地面材料、家具与造价。
      * 纯数据快照，不改状态 —— 清单卡片、导出与自动化都从这一份取。 */
     getSchedule: () => scheduleNow(),
+    /* 当前 2D 图纸光栅化成 Canvas（不下载）。分享卡、Agent 截图都走这一份，
+     * 免得各写一套 SVG→PNG，导出的图和屏幕上的不一致。 */
+    planCanvas: (width = 3200) => planCanvas(width),
+    planBounds: () => ({ ...plan.bounds }),
     /* 数据 */
     getSnapshot: () => JSON.parse(JSON.stringify(state)),
     applySnapshot: next => {

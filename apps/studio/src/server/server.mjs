@@ -10,6 +10,7 @@ import {
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
   buildPlanFromSpec, planSummary, buildSchemes, shotPrompt,
   buildSchedule, scheduleToMarkdown, scheduleToCsv,
+  buildShareBundle,
 } from '@floorplan/design-domain';
 
 const APP_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));   // apps/studio
@@ -191,6 +192,18 @@ async function handleApi(request, response, url, store) {
           ...(format === 'markdown' ? { markdown: scheduleToMarkdown(schedule, { title }) } : {}),
           ...(format === 'csv' ? { csv: scheduleToCsv(schedule) } : {}),
         });
+      }
+      /* 分享卡：把评分 / 面积 / 造价 / 风格 / 房间表组合成一张可交付的信息图数据。
+       * 网页端画成 PNG，服务端只给数据 + 文案（服务端不画图）。
+       * 与网页「分享卡」、Skill CLI 同一份（design-domain/share.mjs）。 */
+      case 'share': {
+        const state = body.state ?? autoLayout(plan, { styleId: body.styleId ?? null });
+        const bundle = buildShareBundle({
+          plan, state,
+          lang: body.lang === 'en' ? 'en' : 'zh',
+          author: body.author ?? '',
+        });
+        return sendJson(response, 200, bundle);
       }
       case 'report':
         return sendJson(response, 200, {

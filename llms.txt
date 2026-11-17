@@ -17,6 +17,8 @@
 | 加户型 | `packages/design-domain/src/plan/*.mjs` 或 `apps/studio/data/plans/*.json` |
 | 改体检 / 风格 / 自动布置 | `packages/design-domain/src/play.mjs`（**唯一规则来源**） |
 | 改三套方案（收纳/动线/采光） | `packages/design-domain/src/schemes.mjs`（只调 `autoLayout` 的 templates/areaCap） |
+| 改清单报价（面积/地面/造价） | `packages/design-domain/src/schedule.mjs`（唯一算式，网页/HTTP/CLI 共用） |
+| 改分享卡（评分+面积+风格） | `packages/design-domain/src/share.mjs`（数据）+ `apps/studio/src/client/share-card.js`（画图） |
 | 改机位提示词（写实效果图） | `packages/design-domain/src/ai-shot.mjs`；相机侧在 `scene3d.js` 的 `shotInfo/capture` |
 | 改图片识图 | `packages/design-domain/src/photo-vision.mjs`（纯前端信号处理，不联网） |
 | 改房间几何（图 → 户型） | `packages/design-domain/src/photo-plan.mjs` |
@@ -31,6 +33,7 @@
 ```js
 window.FloorplanCore = { api, view, plugins }
   .api      读状态 / 编辑 / 撤销 / 玩法 / 图片户型 / 语言 / toast / modelFile
+            getSchedule() 清单报价 · getPlan() 当前户型 · planCanvas() 图纸光栅化
   .view     给 scene3d.js 的桥接（state / plan / WALLS / ROOMS / select / commit…）
   .plugins  registerFurnitureType / registerMaterial / on
 window.View3D = { enter, exit, sync, shot, groundAt, modelFile, modelStats, formats, available,
@@ -71,13 +74,21 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
 14. 对比图的左右两张只能各占一块、同尺寸：用 `clip-path` 裁切，不要改容器宽度（会把图压扁）。
 15. 换地板只覆盖干区（`DRY_KINDS`），且走 `commit()` 可撤销；墙漆改的是 `wallMat`，**不进 state**。
 16. 卡片里的 `<header>` 必须显式覆盖全局 `header{display:flex;padding;background;border-bottom}`，否则会多出一条假工具栏。
+17. **画 canvas 时每轮循环都要重置 `fillStyle`**：canvas 的 fillStyle 是状态，
+    上一轮末尾留下的是文字色，不重置会把卡片涂成深褐色块（分享卡踩过一次）。
+18. 画 SVG → Canvas 的公共函数要读 `plan.bounds`（由 `EXTENT` 派生），**不要写死坐标常量**：
+    旧代码引用了 `legacy-core.js` 里的 `BOUNDS`，那个文件重构时被删 —— 「导出图片」从此一直抛
+    `ReferenceError`，但没人用过那个按钮所以没被发现。
+19. 新增前端模块若在顶部就调用 `render()`，辅助函数要用 `function` 声明（可提升），
+    用 `const` 会 TDZ 报错、首屏整张卡空白。
+20. 巡检按钮时先把 `window.confirm` 换掉：原生确认框会挂起 `Runtime.evaluate`，整个脚本卡死。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # http://127.0.0.1:3000
-pnpm test           # 196 条，纯函数为主，Node 直跑
+pnpm test           # 211 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
 ```
 

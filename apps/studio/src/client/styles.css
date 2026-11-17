@@ -836,6 +836,23 @@ body.cinema #toast{display:none!important}
 .schedule-card .sc-hint{margin:0;font-size:10.5px;color:var(--muted)}
 
 /* ============================================================
+   分享卡（图纸 + 评分 + 面积 + 造价 → 一张竖版信息图）
+   与清单卡同族样式；预览图是真实生成的那张，不是占位图。
+   ============================================================ */
+.share-card{padding:12px 14px;border-bottom:1px solid var(--line)}
+.share-card h3{margin:0 0 4px;font-size:13px}
+.share-card h3 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:11px}
+.share-card header p{margin:0 0 8px;font-size:11.5px;line-height:1.5;color:var(--muted)}
+.shc-preview{border:1px solid var(--line);border-radius:10px;background:var(--paper);
+  overflow:hidden;display:grid;place-items:center;min-height:96px;padding:0}
+.shc-preview img{display:block;width:100%;height:auto}
+.shc-preview span{font-size:11px;color:var(--muted);padding:14px 8px;text-align:center}
+.shc-preview .shc-err{color:#a05a3c}
+.share-card .shc-tools{display:flex;gap:6px;margin:9px 0 0}
+.share-card .shc-tools .btn{flex:1;border:1px solid var(--line);background:#fff}
+.share-card .shc-tools .btn.primary{background:var(--accent);color:#fff;border-color:transparent}
+
+/* ============================================================
    AI 效果对比台
    ------------------------------------------------------------
    全屏浮层（不是侧栏）：对比图要足够大，分割线才好拖。

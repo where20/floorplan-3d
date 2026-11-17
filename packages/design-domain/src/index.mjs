@@ -18,6 +18,11 @@ export {
   scheduleToMarkdown, scheduleToCsv, FLOORING_WASTE, WALL_HEIGHT_M, SOFT_FURNITURE,
 } from './schedule.mjs';
 
+/* 分享卡：把评分 / 面积 / 造价 / 风格 / 图纸组合成一张可交付的信息图数据 */
+export {
+  buildShareCard, shareCardToText, buildShareBundle, SHARE_CARD, GRADE_TONE,
+} from './share.mjs';
+
 /* 机位 → 写实效果图提示词：把「3D 截图交给生图模型」这件事变成可复现的一步 */
 export { frame as shotFrame, prompt as shotPrompt, shots as planShots, frameSummary } from './ai-shot.mjs';
 

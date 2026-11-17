@@ -61,6 +61,7 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 
 **Full-stack & Playability**
 - **Schedule / quotation**: the "方案清单" card lists net floor area, wall area, furniture count and flooring cost; "Copy client list" gives a share-ready Markdown page, "Download CSV" an Excel-openable quote. The same arithmetic is available as `POST /api/play` and as the Skill CLI's `schedule` command
+- **Share card**: the drawing, the inspection score, the area, the furniture count, the cost, the style swatches and the per-room area table become one 1080×1440 vertical PNG you can send to a client; the share text is one click away. It reads the same `inspectPlan` / `buildSchedule` as the panels, so it can never disagree with them
 - Server-side project library with create, auto-save, load, and delete flows
 - Six live challenges, including "Flawless Handover" scored from the design-check result
 - Real-time goals, scoring, and three-star completion feedback

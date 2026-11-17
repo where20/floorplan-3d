@@ -42,12 +42,13 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               196 tests
+  test/*.test.mjs               211 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
   src/play.mjs                  design-play rules (pure): styles / inspect / fix / auto-layout
   src/schedule.mjs              area / flooring / furniture / cost (pure): client-ready list
+  src/share.mjs                 share-card data (pure): score / area / cost / style / rooms
   src/schemes.mjs               three differentiated layouts from one brief (pure)
   src/ai-shot.mjs               shot pose → frame analysis → photoreal prompt (pure)
   src/photo-plan.mjs            room spec → plan geometry (pure): scale / walls / dims
@@ -267,7 +268,7 @@ same rules run in three places:
 | Consumer | Entry | Role |
 | --- | --- | --- |
 | Browser | `FloorplanCore.api.inspect / listStyles / applyStyle / autoLayout / fixIssues / setAnnot` | play panel + challenge metrics |
-| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt` / `schedule`) | Agent / Skill without a browser |
+| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt` / `schedule` / `share`) | Agent / Skill without a browser |
 | CLI | `skills/floorplan-studio/scripts/play.mjs` | zero-dependency Node, reads / writes snapshot JSON |
 
 Inspection rules are `overlap`, `door`, `window`, `outside` and `aisle`.
@@ -336,6 +337,27 @@ Conventions, kept identical to the old property panel so no number moves:
 `scheduleToMarkdown()` produces the one-pager a client can read in WeChat or a
 post; `scheduleToCsv()` opens in Excel. Both escape quotes and commas, so a room
 named `客,厅` does not shift a column.
+
+### Share card (`share.mjs`)
+
+The score, the area, the cost, the style and the drawing all existed, but a
+client only ever saw them as separate panels. The share card is the last mile:
+one vertical PNG you can send to a client or post to social media.
+
+The data lives in the domain layer and reads the *same* functions as everything
+else — `inspectPlan()` for the score, `buildSchedule()` for area and cost — so a
+card can never disagree with the panel it came from:
+
+| Consumer | Entry |
+| --- | --- |
+| Browser | `share-card.js` → the "分享卡" card; renders the PNG with canvas |
+| Server | `POST /api/play` `{action:'share', state, lang, author}` |
+| CLI | `play.mjs share [--format md\|json] [--lang zh\|en] [--author name]` |
+
+The browser card is 1080 × 1440 (3:4 vertical). It draws the plan through
+`api.planCanvas()` — the same rasteriser as "导出图片" — so the drawing in the
+card is the drawing on screen, not a second implementation. The server and the
+CLI return the data and the share text; neither draws.
 
 ### Shot → photoreal prompt (`ai-shot.mjs`)
 
