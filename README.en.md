@@ -60,6 +60,7 @@ A maintainable full-stack interior design studio: edit a 2D floor plan, switch t
 - Optional AI refinement via MiniMax-M3.1-Flash (default). It is **off by default**: only `npm run start:local` (reads `MINIMAX_API_KEY` from the local `~/.zshenv` for that one process) or an explicit `FLOORPLAN_VLM_API_KEY` turns it on. `npm start` / any deployment never reads local credentials, and the button is tagged "local only". See [ARCHITECTURE.md](ARCHITECTURE.md); the API key stays in server environment variables only
 
 **Full-stack & Playability**
+- **Schedule / quotation**: the "方案清单" card lists net floor area, wall area, furniture count and flooring cost; "Copy client list" gives a share-ready Markdown page, "Download CSV" an Excel-openable quote. The same arithmetic is available as `POST /api/play` and as the Skill CLI's `schedule` command
 - Server-side project library with create, auto-save, load, and delete flows
 - Six live challenges, including "Flawless Handover" scored from the design-check result
 - Real-time goals, scoring, and three-star completion feedback

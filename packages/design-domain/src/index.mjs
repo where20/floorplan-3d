@@ -12,6 +12,12 @@ export {
 /* 一套需求 → 多套差异清晰的平面方案（A 收纳 / B 动线 / C 采光） */
 export { buildSchemes, schemeCatalog } from './schemes.mjs';
 
+/* 方案清单 / 报价：面积、地面材料、家具与造价，三处（网页 / HTTP / CLI）共用一份算式 */
+export {
+  buildSchedule, roomSchedule, materialSchedule, furnitureSchedule,
+  scheduleToMarkdown, scheduleToCsv, FLOORING_WASTE, WALL_HEIGHT_M, SOFT_FURNITURE,
+} from './schedule.mjs';
+
 /* 机位 → 写实效果图提示词：把「3D 截图交给生图模型」这件事变成可复现的一步 */
 export { frame as shotFrame, prompt as shotPrompt, shots as planShots, frameSummary } from './ai-shot.mjs';
 

@@ -816,6 +816,26 @@ body.cinema #toast{display:none!important}
 .sc-apply{padding:6px 10px;border-radius:8px;font-size:12px;justify-self:start}
 
 /* ============================================================
+   方案清单卡（面积 / 地面 / 家具 / 造价）
+   与三套方案卡同族的样式：同一套缩放、同一套圆角，
+   两张卡并排出现时看起来是同一个产品里的东西。
+   ============================================================ */
+.schedule-card{padding:12px 14px;border-bottom:1px solid var(--line)}
+.schedule-card h3{margin:0 0 4px;font-size:13px}
+.schedule-card h3 small{color:var(--muted);font-weight:400;margin-left:6px;font-size:11px}
+.schedule-card header p{margin:0 0 8px;font-size:11.5px;line-height:1.5;color:var(--muted)}
+.sc-sum{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 9px}
+.sc-sum div{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.sc-sum small{display:block;font-size:10.5px;color:var(--muted)}
+.sc-sum b{font-size:15px;font-variant-numeric:tabular-nums}
+.sc-table{width:100%;border-collapse:collapse;margin:6px 0 0;font-size:11px}
+.sc-table th{font-weight:500;color:var(--muted);text-align:left;border-bottom:1px solid var(--line);padding:3px 0}
+.sc-table td{border-bottom:1px solid var(--line);padding:3px 0}
+.sc-table .r{text-align:right;font-variant-numeric:tabular-nums}
+.schedule-card .sc-tools{margin:9px 0 6px}
+.schedule-card .sc-hint{margin:0;font-size:10.5px;color:var(--muted)}
+
+/* ============================================================
    AI 效果对比台
    ------------------------------------------------------------
    全屏浮层（不是侧栏）：对比图要足够大，分割线才好拖。

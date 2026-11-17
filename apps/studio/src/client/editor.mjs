@@ -36,6 +36,9 @@ import {
 } from '@floorplan/design-domain/play';
 /* 图片户型：spec → 可注册的户型定义（与 Skill CLI 共用） */
 import { buildPlanFromSpec, planSummary } from '@floorplan/design-domain/photo-plan';
+/* 方案清单 / 报价：面积、地面材料、家具与造价。
+ * 算式放领域层，网页属性面板、清单卡片、HTTP /api/play、Skill CLI 共用一份。 */
+import { buildSchedule } from '@floorplan/design-domain/schedule';
 /* 零件程序家具：示例家具本身就是 spec，注册后直接出现在家具库 */
 import { registerSampleParts } from './view3d/parts-samples.mjs';
 
@@ -426,18 +429,18 @@ function renderPanel(){
   p.innerHTML = overviewPanel(); bindOverview();
 }
 
+/** 当前方案的清单 / 报价（领域层算式，属性面板、清单卡片、API、CLI 共用） */
+const scheduleNow = () => buildSchedule({ plan, state });
+
 function overviewPanel(){
-  const rows = ROOMS.map(r => {
-    const st = state.rooms[r.id];
-    return `<tr class="click" data-room="${r.id}"><td><span class="sw" style="background:${MATS[st.mat].sw}"></span>${esc(nm(st.name))}${r.counted===false?' <span class="muted">*</span>':''}</td>
-      <td class="r">${fmt(area(r.poly))} m²</td></tr>`;
-  }).join('');
-  const tot = ROOMS.filter(r => r.counted !== false).reduce((a,r) => a + area(r.poly), 0);
-  const byMat = {};
-  ROOMS.forEach(r => { const m = state.rooms[r.id].mat; byMat[m] = (byMat[m]||0) + area(r.poly); });
-  let cost = 0;
-  const matRows = Object.entries(byMat).map(([m,a]) => { const c = a*MATS[m].price*1.05; cost += c;
-    return `<tr><td><span class="sw" style="background:${MATS[m].sw}"></span>${nm(MATS[m].name)}</td><td class="r">${fmt(a,1)} m²</td><td class="r">¥${Math.round(c).toLocaleString()}</td></tr>`; }).join('');
+  /* 面积与造价：走领域层的清单算式（schedule.mjs），
+   * 与右侧「方案清单」卡片、/api/play、Skill CLI 同一份，避免两处算式漂移。 */
+  const sched = scheduleNow();
+  const rows = sched.rooms.map(r => `<tr class="click" data-room="${r.id}"><td><span class="sw" style="background:${MATS[r.mat].sw}"></span>${esc(nm(r.name))}${r.counted?'':' <span class="muted">*</span>'}</td>
+      <td class="r">${fmt(r.areaM2)} m²</td></tr>`).join('');
+  const tot = sched.summary.areaM2;
+  const matRows = sched.materials.map(m => `<tr><td><span class="sw" style="background:${MATS[m.mat].sw}"></span>${nm(MATS[m.mat].name)}</td><td class="r">${fmt(m.areaM2,1)} m²</td><td class="r">¥${m.cost.toLocaleString()}</td></tr>`).join('');
+  const cost = sched.summary.flooringCost;
   const dem = state.demolished.map(id => WALLS[+id.slice(1)]);
   const demLen = dem.reduce((a,w) => a + Math.max(w[2]-w[0], w[3]-w[1]), 0) / 1000;
   return `
@@ -450,6 +453,7 @@ function overviewPanel(){
     <div class="total"><span>${tr('地面材料合计','Flooring total')}</span><b>¥${Math.round(cost).toLocaleString()}</b></div></section>
   <section><h3>${tr('方案统计','Plan Stats')}</h3>
     <div class="stats"><div><small>${tr('家具数量','Furniture')}</small><span class="big">${state.furniture.length}</span></div>
+      <div><small>${tr('墙面面积','Wall area')}</small><span class="big">${fmt(sched.summary.wallAreaM2,1)}</span> m²</div>
       <div><small>${tr('拆除墙体','Walls removed')}</small><span class="big">${fmt(demLen,1)}</span> m</div></div>
     <div class="actions"><button class="btn" id="clearMeasure">${tr('清除测量','Clear measures')} (${state.measures.length})</button>
       <button class="btn danger" id="clearFurn">${tr('清空布置','Clear layout')}</button></div></section>
@@ -1299,6 +1303,9 @@ const CORE_API = Object.freeze({
     getPlanId: () => plan.id,
     switchPlan,
     getLibrary: () => ({ mats: MATS, library: LIB, nolabel: [...NOLABEL] }),
+    /* 方案清单 / 报价：面积、地面材料、家具与造价。
+     * 纯数据快照，不改状态 —— 清单卡片、导出与自动化都从这一份取。 */
+    getSchedule: () => scheduleNow(),
     /* 数据 */
     getSnapshot: () => JSON.parse(JSON.stringify(state)),
     applySnapshot: next => {
@@ -1312,14 +1319,11 @@ const CORE_API = Object.freeze({
       const report = inspectPlan({ state, plan });
       const roomFurniture = Object.fromEntries(ROOMS.filter(r => r.counted !== false).map(r => {
         return [r.id, state.furniture.filter(f => pointInPoly([f.cx, f.cy], r.poly)).length];
-      }));
-      /* 材料缺失不该让整个指标接口炸掉：回落房间默认材料，再兜底 0。
+      }));      /* 材料缺失不该让整个指标接口炸掉：回落房间默认材料，再兜底 0。
        * 否则一份手改坏的存档会让云保存 / 挑战评分整条链失效。 */
-      const matOf = r => MATS[state.rooms?.[r.id]?.mat] ?? MATS[r.mat] ?? null;
-      const flooringCost = ROOMS.reduce((sum, r) => {
-        const mat = matOf(r);
-        return sum + (mat ? area(r.poly) * mat.price * 1.05 : 0);
-      }, 0);
+      /* 地面造价改用领域层清单算式（schedule.mjs）：
+       * 与属性面板、/api/play、Skill CLI 同一份，不会两处算价对不上。 */
+      const flooringCost = scheduleNow().summary.flooringCost;
       const demolishedMeters = state.demolished.reduce((sum, id) => {
         const w = WALLS[+id.slice(1)];
         return sum + (w ? Math.max(w[2] - w[0], w[3] - w[1]) : 0);
@@ -1339,8 +1343,7 @@ const CORE_API = Object.freeze({
         overlapCount,
         flooringCost: Math.round(flooringCost),
         demolishedMeters: Math.round(demolishedMeters * 10) / 10,
-        measureCount: state.measures.length,
-        /* 设计体检：挑战「零瑕疵交付」用这些指标，玩法面板用 core.inspect() 取完整清单 */
+        measureCount: state.measures.length,        /* 设计体检：挑战「零瑕疵交付」用这些指标，玩法面板用 core.inspect() 取完整清单 */
         inspectScore: report.score,
         inspectionGrade: report.grade,
         criticalIssues: report.stats.errors,

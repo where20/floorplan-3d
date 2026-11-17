@@ -47,6 +47,7 @@ packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
   src/play.mjs                  design-play rules (pure): styles / inspect / fix / auto-layout
+  src/schedule.mjs              area / flooring / furniture / cost (pure): client-ready list
   src/schemes.mjs               three differentiated layouts from one brief (pure)
   src/ai-shot.mjs               shot pose → frame analysis → photoreal prompt (pure)
   src/photo-plan.mjs            room spec → plan geometry (pure): scale / walls / dims
@@ -266,7 +267,7 @@ same rules run in three places:
 | Consumer | Entry | Role |
 | --- | --- | --- |
 | Browser | `FloorplanCore.api.inspect / listStyles / applyStyle / autoLayout / fixIssues / setAnnot` | play panel + challenge metrics |
-| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt`) | Agent / Skill without a browser |
+| Server | `GET /api/play/styles`, `POST /api/play` (`inspect` / `style` / `auto` / `fix` / `report` / `from-spec` / `schemes` / `shot-prompt` / `schedule`) | Agent / Skill without a browser |
 | CLI | `skills/floorplan-studio/scripts/play.mjs` | zero-dependency Node, reads / writes snapshot JSON |
 
 Inspection rules are `overlap`, `door`, `window`, `outside` and `aisle`.
@@ -307,6 +308,34 @@ result rather than hard-coded — a different floor plan does not make them lie.
 `scheme-panel.js` renders the thumbnails (room polygons + furniture rects, in one
 neutral paper palette so the three are compared on layout, not colour) and
 applies a scheme through `applyBundle({snapshot})`, i.e. one undoable `replace()`.
+
+### Schedule & quotation (`schedule.mjs`)
+
+The three questions a client asks first — how big, what flooring, how much — used
+to live only inside the editor's property panel (`overviewPanel()`), so they were
+visible in a browser and invisible everywhere else. The arithmetic now sits in the
+domain layer and every consumer reads the same numbers:
+
+| Consumer | Entry |
+| --- | --- |
+| Browser | `FloorplanCore.api.getSchedule()` → the "方案清单" card (`schedule-panel.js`) |
+| Server | `POST /api/play` `{action:'schedule', state, format:'markdown'\|'csv'}` |
+| CLI | `play.mjs schedule [--format md\|csv] [--out file]` |
+
+Conventions, kept identical to the old property panel so no number moves:
+
+- area comes from the room polygon in mm, converted to m² (`/ 1e6`);
+- net floor area counts only `counted !== false` rooms (bay windows excluded),
+  while flooring cost covers every room because a bay window is still floored;
+- cost = `area × material price × 1.05` (5 % waste), summed **before** rounding —
+  rounding per room and summing afterwards drifts by a few yuan and clients notice;
+- wall area = polygon perimeter × 2.8 m ceiling, openings not deducted;
+- furniture is attributed to a room by its centre point, and underlays (`rug`,
+  `baycushion`) do not count as "furnished" — same rule as the inspection report.
+
+`scheduleToMarkdown()` produces the one-pager a client can read in WeChat or a
+post; `scheduleToCsv()` opens in Excel. Both escape quotes and commas, so a room
+named `客,厅` does not shift a column.
 
 ### Shot → photoreal prompt (`ai-shot.mjs`)
 

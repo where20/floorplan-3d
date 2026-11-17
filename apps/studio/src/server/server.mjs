@@ -9,6 +9,7 @@ import {
   challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
   buildPlanFromSpec, planSummary, buildSchemes, shotPrompt,
+  buildSchedule, scheduleToMarkdown, scheduleToCsv,
 } from '@floorplan/design-domain';
 
 const APP_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));   // apps/studio
@@ -136,6 +137,8 @@ async function handleApi(request, response, url, store) {
     const plan = getPlan(planId);
     if (!plan) throw apiError(`unknown plan: ${planId}`, 404);
     if (['inspect', 'fix', 'style', 'report'].includes(body.action)) validateSnapshot(body.state);
+    /* schedule 的 state 可选：不传就按当前户型自动布置一份再出清单。 */
+    if (body.action === 'schedule' && body.state !== undefined) validateSnapshot(body.state);
     if (body.styleId && !getStyle(body.styleId)) throw apiError(`unknown style: ${body.styleId}`);
 
     switch (body.action) {
@@ -175,6 +178,20 @@ async function handleApi(request, response, url, store) {
       }
       case 'fix':
         return sendJson(response, 200, fixIssues(body.state, plan));
+      /* 方案清单 / 报价：面积、地面材料、家具与造价。
+       * 与网页「方案清单」卡片、Skill CLI 同一份算式（design-domain/schedule.mjs）。
+       * format=markdown|csv 时一并给出可直接发客户的文本。 */
+      case 'schedule': {
+        const state = body.state ?? autoLayout(plan, { styleId: body.styleId ?? null });
+        const schedule = buildSchedule({ plan, state });
+        const format = String(body.format ?? '').toLowerCase();
+        const title = body.title ?? '装修方案清单';
+        return sendJson(response, 200, {
+          schedule,
+          ...(format === 'markdown' ? { markdown: scheduleToMarkdown(schedule, { title }) } : {}),
+          ...(format === 'csv' ? { csv: scheduleToCsv(schedule) } : {}),
+        });
+      }
       case 'report':
         return sendJson(response, 200, {
           report: inspectPlan({ state: body.state, plan }),

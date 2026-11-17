@@ -62,6 +62,7 @@
 - 可选 AI 精修：视觉模型默认 MiniMax-M3.1-Flash。**默认完全关闭**，只有 `npm run start:local`（读本机 `~/.zshenv` 的 `MINIMAX_API_KEY`，只在那个进程里生效）或显式配 `FLOORPLAN_VLM_API_KEY` 才启用；`npm start` / 线上部署永远不读本机凭据，按钮显示「仅本地」。配置见 [ARCHITECTURE.md](ARCHITECTURE.md)，密钥只留在服务端环境变量
 
 **全栈与玩法增强**
+- **方案清单 / 报价**：右侧「方案清单」卡给出使用面积、墙面面积、家具件数与地面造价，点「复制客户版清单」直接得到可发微信的 Markdown，点「下载 CSV」得到 Excel 可开的报价表；同一份算式也走 `POST /api/play` 与 Skill CLI 的 `schedule` 命令
 - 服务端方案库：创建、自动保存、读取和删除多套装修方案
 - 六种设计挑战：舒展的家、轻盈留白、全家入住、零瑕疵交付、好客之家、结构改造家
 - 实时目标评分与三星评价，修改布局后立即刷新

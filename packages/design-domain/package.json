@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check src/index.mjs && node --check src/challenges.mjs && node --check src/play.mjs && node --check src/schemes.mjs && node --check src/ai-shot.mjs && node --check src/photo-plan.mjs && node --check src/photo-vision.mjs && node --check src/plan/index.mjs && node --check src/plan/library.mjs && node --check src/plan/three-bedroom.mjs && node --check src/plan/default-furniture.mjs"
+    "check": "node --check src/index.mjs && node --check src/challenges.mjs && node --check src/play.mjs && node --check src/schemes.mjs && node --check src/schedule.mjs && node --check src/ai-shot.mjs && node --check src/photo-plan.mjs && node --check src/photo-vision.mjs && node --check src/plan/index.mjs && node --check src/plan/library.mjs && node --check src/plan/three-bedroom.mjs && node --check src/plan/default-furniture.mjs"
   },
   "exports": {
     ".": "./src/index.mjs",
@@ -15,6 +15,7 @@
     "./plan": "./src/plan/index.mjs",
     "./plan/library": "./src/plan/library.mjs",
     "./schemes": "./src/schemes.mjs",
+    "./schedule": "./src/schedule.mjs",
     "./ai-shot": "./src/ai-shot.mjs"
   }
 }

@@ -48,6 +48,10 @@ node "$S" schemes --style nordic --pick B --out schemeB.json  # 客户拍板后�
 # 机位 → 写实效果图提示词（配合 3D 定格截图一起交给生图模型）
 node "$S" prompt --shot "客厅横幅" --room living \
   --eye "10010,10260" --look "6600,7600" --mood dusk --hour 17 > prompt.md
+
+# 方案清单 / 报价（给客户的一页纸：面积 · 地面 · 家具 · 造价）
+node "$S" schedule --state plan.json                          # Markdown，直接贴微信
+node "$S" schedule --state plan.json --format csv --out 报价.csv
 ```
 
 可选参数：
@@ -62,6 +66,7 @@ node "$S" prompt --shot "客厅横幅" --room living \
 | `--out <path>` | 把结果写到文件；`from-spec` 写的是**方案包 bundle**，可直接导入编辑器 |
 | `--out-plan <path>` | `from-spec` 额外写出户型定义 JSON（供 `--plan-file` / `data/plans/*.json` 用） |
 | `--pick <A\|B\|C>` | `schemes` 时只把选中那套写进 `--out`（可直接导入编辑器） |
+| `--format <md\|csv>` | `schedule` 的输出格式，默认 `md`；此时 `--out` 写的是**文本**不是 JSON |
 | `--eye "x,y"` / `--look "x,y"` | `prompt` 的眼睛位置与注视点，户型 mm 坐标（浏览器里由机位给出） |
 | `--room <id>` / `--shot <name>` | `prompt` 的机位所属房间与机位名 |
 | `--fov <deg>` / `--mood <id>` / `--hour <n>` | `prompt` 的视场角（默认 72）、光线档位（dawn/noon/dusk/night）、时刻 |
@@ -240,6 +245,8 @@ Agnes / SenseNova 本机 Skill 是生图 / 改图，不是读图出坐标，别�
    - 想换风格 → `style --id <id>`（9 套：`warm` / `modern` / `cream` / `nordic` / `japandi` / `luxury` / `chinese` / `industrial` / `sage`）。
    - 想要一套新布置 → `auto --style <id>`，结果通常直接 A 级。
 4. **交付**：`--out` 写出的 JSON 用编辑器「更多 → 导入方案」打开；也可以直接落到 `apps/studio/data/plans/*.json` 作为新户型。
+   要给客户看的**清单 / 报价**用 `schedule`（Markdown 直接贴微信，`--format csv` 给 Excel）——
+   它给的是使用面积、墙面面积、家具件数与地面造价，和网页「方案清单」卡完全一致。
 5. **提醒可撤销**：所有改动在编辑器里都能 Ctrl/⌘ + Z 撤销。
 
 ## 注意
@@ -250,7 +257,8 @@ Agnes / SenseNova 本机 Skill 是生图 / 改图，不是读图出坐标，别�
 - **图片玩法只交付 spec，不要手写一堆 mm 坐标**：房间用图片像素描述，`mmPerPx` 交给 `buildPlanFromSpec()` 统一换算，墙体与尺寸链自动生成。
 - `defaultFurniture` 刻意是空的——图片户型绝不能继承内置三室两厅的 47 件家具；摆家具一律走 `autoLayout()`。
 - 浏览器工作台能**离线自动识图**（位图 → 房间框），但结果只是建议、必须让用户核对；CLI `from-spec` 本身不读位图，不要声称 CLI 能自动识图。
-- CLI 与服务端返回的对象里，`style` / `auto` / `fix` 的结果在 `state` 字段，体检在 `report` 字段，`from-spec` 还会给 `plan` / `summary` / `bundle`。
+- CLI 与服务端返回的对象里，`style` / `auto` / `fix` 的结果在 `state` 字段，体检在 `report` 字段，`from-spec` 还会给 `plan` / `summary` / `bundle`，`schedule` 给 `schedule`（结构化）+ `markdown` / `csv`（按 `--format`）。
+- **造价口径**：使用面积只算 `counted !== false` 的房间（飘窗不算），但地面造价覆盖全部房间（飘窗也铺地）；造价 = 面积 × 单价 × 1.05（含 5% 损耗），**先求和后取整**。报数时别自己重算，直接用 `schedule` 的输出。
 - 方案包 `{__plan, snapshot, backdrop}` 必须整包导入：只导入 `snapshot` 会让 `fixState` 把房间回落成内置三室两厅。
 
 ## 安装到 Agent

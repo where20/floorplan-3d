@@ -16,6 +16,7 @@ import {
 import { getPlan, defaultState, listPlans } from '../../../packages/design-domain/src/plan/index.mjs';
 import { buildPlanFromSpec, planSummary } from '../../../packages/design-domain/src/photo-plan.mjs';
 import { buildSchemes } from '../../../packages/design-domain/src/schemes.mjs';
+import { buildSchedule, scheduleToMarkdown, scheduleToCsv } from '../../../packages/design-domain/src/schedule.mjs';
 import { prompt as shotPrompt } from '../../../packages/design-domain/src/ai-shot.mjs';
 
 const USAGE = `Floorplan Studio 设计玩法 CLI
@@ -25,6 +26,7 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
 命令：
   styles                        列出 9 套风格
   schemes [--style <id>]        三套差异方案（A 收纳 / B 动线 / C 采光）
+  schedule [--format md|csv]    方案清单 / 报价（面积 · 地面 · 家具 · 造价）
   prompt --shot <name>          机位 → 写实效果图提示词（需 --eye / --look）
   from-spec --spec <path>       图片描框 spec → 户型 + 自动布置（给张图就出方案）
   inspect                       体检方案（默认用户型自带布置）
@@ -42,6 +44,7 @@ const USAGE = `Floorplan Studio 设计玩法 CLI
   --out <path>         结果写到文件（from-spec 写方案包 bundle，可直接导入编辑器）
   --out-plan <path>    from-spec 额外把户型定义写成 JSON（供 --plan-file / data/plans 用）
   --pick <A|B|C>       schemes 时只把这一套写成 --out（可直接导入编辑器）
+  --format <md|csv>    schedule 的输出格式，默认 md（--out 写文本，不是 JSON）
   --eye "x,y"          prompt 的眼睛位置（户型 mm 坐标）
   --look "x,y"         prompt 的注视点（户型 mm 坐标）
   --fov <deg>          prompt 的水平视场角，默认 72
@@ -228,6 +231,31 @@ async function main() {
       opts, data: { state: next, report }, outPayload: next,
       human: `🪄 布置 ${next.furniture.length} 件家具 · 体检 ${report.score} 分 / ${report.grade} 级 · ❌ ${report.stats.errors} 处硬伤`,
     });
+  }
+
+  /* 方案清单 / 报价：给客户的一页纸。
+   * 面积 / 地面材料 / 家具 / 造价，与网页「方案清单」卡片同一份算式。 */
+  if (cmd === 'schedule') {
+    const format = String(opts.format ?? 'markdown').toLowerCase();
+    if (!['markdown', 'md', 'csv'].includes(format)) {
+      throw new Error(`--format 只支持 md / csv，收到 "${opts.format}"`);
+    }
+    const wantCsv = format === 'csv';
+    const data = opts.url
+      ? await viaHttp(opts.url, 'schedule', { state: snapshot, planId, format: wantCsv ? 'csv' : 'markdown' })
+      : (() => {
+        const schedule = buildSchedule({ plan, state: snapshot });
+        const title = opts.title ?? `${plan.meta?.name ?? planId} · 装修方案清单`;
+        return {
+          schedule,
+          ...(wantCsv ? { csv: scheduleToCsv(schedule) } : { markdown: scheduleToMarkdown(schedule, { title }) }),
+        };
+      })();
+    const text = data.csv ?? data.markdown ?? '';
+    if (opts.out) await writeFile(resolve(opts.out), `${text}\n`, 'utf8');
+    if (opts.json) console.log(JSON.stringify(data, null, 2));
+    else console.log(text + (opts.out ? `\n📄 已写出 ${resolve(opts.out)}` : ''));
+    return;
   }
 
   /* 三套差异方案：一次给出「收纳 / 动线 / 采光」三种取舍。
