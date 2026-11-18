@@ -19,6 +19,8 @@ import {
 } from './view3d/kit.mjs';
 import { findHomePath } from './core/home-navigation.mjs';
 import { getFurnitureType } from './core/plugin.mjs';
+/* 房间机位挑选（纯函数）：见 core/room-camera.mjs 的说明 */
+import { pickRoomEye, pickResidentCamera, pointInPoly as inPoly, ROOM_FOV } from './core/room-camera.mjs';
 /* 换色色板与 2D 属性面板共用一份，避免两边可选颜色不一致 */
 import { FABRIC_SWATCHES as SWATCHES, sameHex as sameColor } from './render/color.mjs';
 /* 可交互设备表：哪些家具能开、开了该动哪儿 */
@@ -437,9 +439,15 @@ function buildFurnitureBuiltin(f){
       });
       g.add(box(w - .12, .04, .015, bm, 0, .66, bz + .06), box(.4, .09, d - .12, tm, w/2 - .32, .63, 0));
       pull(g, .16, false, w/2 - .32, .675, d/2 - .06);
-      const my = .745, mz = bz + .15;
-      g.add(rbox(.22, .012, .16, bm, 0, my, mz, .004), rod([0, my, mz - .02], [0, my + .2, mz - .03], .012, bm));
-      g.add(rbox(.62, .37, .02, '#1d1d1f', 0, my + .12, mz - .04, .006), box(.6, .33, .002, screenMat('#27405c'), 0, my + .15, mz - .029));
+      /* 台面上表面 0.7325 m；小物件（键盘 / 台灯 / 杯子）落在这个高度上。
+       * ⚠️ 显示器原来把屏体中心放在 0.865 m，屏体高 0.37 m —— 下沿只有 0.68 m，
+       * **陷进台面 52 mm**。坐着的人视线正好穿过这块穿模的屏体，
+       * 第一人称画面被糊成一大块黑屏（实测小孩房椅子正对书桌，必中）。
+       * 现在屏体下沿抬到台面之上。 */
+      const topY = .7325, my = topY + .0125, mz = bz + .15;
+      const monH = .37, monY = topY + monH / 2 + .004;
+      g.add(rbox(.22, .012, .16, bm, 0, my, mz, .004), rod([0, my, mz - .02], [0, monY - .02, mz - .03], .012, bm));
+      g.add(rbox(.62, monH, .02, '#1d1d1f', 0, monY, mz - .04, .006), box(.6, .32, .002, screenMat('#27405c'), 0, monY + .02, mz - .029));
       g.add(rbox(.42, .015, .13, '#e8e8ea', 0, my, .06, .004), rbox(.4, .004, .11, '#d2d2d6', 0, my + .014, .06, .002), blob(.03, .015, .05, '#e8e8ea', .3, my + .012, .07, 16));
       const lx = -w/2 + .15, lz = bz + .12;
       g.add(cyl(.07, .075, .02, bm, lx, my, lz, 28), tube([[lx, my + .02, lz], [lx, my + .3, lz + .03], [lx + .12, my + .42, lz + .1]], .008, bm));
@@ -1495,101 +1503,15 @@ const polyArea = poly => Math.abs(poly.reduce((s, p, i) => {
   return s + p[0]*q[1] - q[0]*p[1];
 }, 0)) / 2;
 
-/** 点是否落在多边形内（射线法）。机位要在 L 形房间里挑到真正的空角落。 */
-function inPoly([px, py], poly){
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++){
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-/** 家具到某点的「净空」距离（mm）。旋转家具按外接半宽算，宁可保守。 */
-function clearanceAt(x, y){
-  let best = 9999;
-  for (const f of state.furniture){
-    const a = (f.rot || 0) * Math.PI/180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
-    const hw = (f.w/2)*c + (f.d/2)*s, hh = (f.w/2)*s + (f.d/2)*c;
-    const dx = Math.max(0, Math.abs(x - f.cx) - hw), dy = Math.max(0, Math.abs(y - f.cy) - hh);
-    best = Math.min(best, Math.hypot(dx, dy));
-  }
-  return best;
-}
-
-/* 房间人眼机位：站在房间一角向对角看。
- * 不用正中平视——那样四面墙等距、没有纵深，像监控画面；
- * 角落视角有前景家具 + 远景墙，最接近装修效果图的构图。
- *
- * 但柜子常常就贴着角落摆，固定取「左下角」会把相机塞进衣柜里：
- * 画面只剩一块背光的内壁（实测厨房机位半个屏幕是黑的）。
- * 所以四个角都算一遍，按「离最近家具的距离」挑最空的那个。
- *
- * 净空只是及格线：客厅最空的角往往在电视墙那一侧，拍出来是一张背面照。
- * 因此还要奖励「朝这个方向看过去有多少家具」——效果图卖的是家具，不是墙。 */
-const ROOM_CORNERS = [
-  {px:.16, py:.18, tx:.80, ty:.76},
-  {px:.84, py:.18, tx:.20, ty:.76},
-  {px:.84, py:.82, tx:.20, ty:.24},
-  {px:.16, py:.82, tx:.80, ty:.24},
-];
-/** 从这个点朝 (tx,ty) 看，真正落在画面里的家具有多少：越多越值得拍。
- *  用与 shotTo 一致的水平视场角判定，而不是「差不多朝那边」——
- *  差一点点，站在电视墙那侧就会把电视甩到画外，只剩一面白墙。 */
-/* 房间机位的视场角。56° 只够拍一面墙：沙发和电视在对面两面墙上，
- * 站一边必然甩掉另一边。室内效果图常用 24mm 左右（水平 ≈ 74°），所以给到 64°。 */
-const ROOM_FOV = 64;
-
-/** 决定「这张图拍的是什么」的家具：机位必须把它们收进画面。
- *  只按面积算的话，沙发/床之外的东西（尤其是薄薄的壁挂电视）会被忽略。 */
-const FEATURE = new Set(['tv', 'sofa', 'cornersofa', 'bed', 'table', 'desk', 'stove', 'ksink']);
-
-/** 只数**本房间**的家具：厨房机位曾经因为「餐厅那桌 6 件」分数更高，
- *  把镜头转向隔壁，自家橱柜台面只剩左边缘一条。 */
-function facingScore(px, py, tx, ty, poly){
-  const dx = tx - px, dy = ty - py, len = Math.hypot(dx, dy) || 1;
-  const ux = dx/len, uy = dy/len;
-  const vfov = ROOM_FOV * Math.PI/180;                          // 与 roomEyePose 的机位一致
-  const half = Math.atan(Math.tan(vfov/2) * Math.max(1, SW()/Math.max(1, SH()))) * .92;
-  let n = 0;
-  for (const f of state.furniture){
-    if (!inPoly([f.cx, f.cy], poly)) continue;                  // 隔壁房间的不算数
-    const vx = f.cx - px, vy = f.cy - py, d = Math.hypot(vx, vy);
-    if (!d) continue;
-    const ang = Math.acos(Math.max(-1, Math.min(1, (vx*ux + vy*uy) / d)));
-    if (ang > half) continue;
-    /* 大件权重高，但每件至少 0.3：电视只有 1450×80，纯按面积算几乎是零，
-     * 机位就会挑一个「看不见电视」的墙角，把客厅拍成沙发特写。
-     * 「在不在画面里」比「在不在正中间」重要，所以只留 45% 给居中度。 */
-    const w = (.3 + Math.min(1, (f.w * f.d) / 1.2e6)) + (FEATURE.has(f.type) ? 1 : 0);
-    n += w * (.45 + .55 * (1 - ang/half));
-  }
-  return Math.min(n, 9) * 120;
-}
-
+/* 房间人眼机位的挑选逻辑已经抽到 core/room-camera.mjs ——
+ * 纯函数、可 Node 单测。之前这段逻辑写在这里，只能靠肉眼看截图发现
+ * 「相机钻进床里」这类问题（子女房机位 gap = 0，画面是一整块床板）。 */
 function roomEyePose(id){
   const r = planGeometry().ROOMS?.find(x => x.id === id);
-  if (!r?.poly?.length) return null;
-  const xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const w = x1 - x0, h = y1 - y0;
-  const eye = Math.min(w, h) > 3600 ? 1.52 : 1.44;   // 小房间压低视点，广角下装得下更多
-  let best = ROOM_CORNERS[0], bestScore = -Infinity;
-  for (const c of ROOM_CORNERS){
-    const px = x0 + w*c.px, py = y0 + h*c.py;
-    if (!inPoly([px, py], r.poly)) continue;          // 凸出部分不算角落
-    const gap = Math.min(clearanceAt(px, py), 600);
-    const tx = x0 + w*c.tx, ty = y0 + h*c.ty;
-    /* ① 净空（别站进柜子里，600mm 封顶，够用就不再加分）
-     * ② 目标点得在房间里 ③ 这条视线里能装下多少家具（权重最高） */
-    const score = gap * .15
-      + (inPoly([tx, ty], r.poly) ? 150 : 0)
-      + facingScore(px, py, tx, ty, r.poly);
-    if (score > bestScore){ bestScore = score; best = c; }
-  }
-  const px = x0 + w*best.px, py = y0 + h*best.py;
-  const tx = x0 + w*best.tx, ty = y0 + h*best.ty;
-  return pose(new THREE.Vector3(wx(tx), 1.15, wz(ty)), new THREE.Vector3(wx(px), eye, wz(py)));
+  const picked = pickRoomEye(r, state.furniture, { aspect: SW()/Math.max(1, SH()) });
+  if (!picked) return null;
+  const [px, py] = picked.eye, [tx, ty] = picked.look;
+  return pose(new THREE.Vector3(wx(tx), 1.15, wz(ty)), new THREE.Vector3(wx(px), picked.eyeH, wz(py)));
 }
 
 /* 出片时的视场角。透视相机的 fov 是「垂直」角度，竖起的手机屏幕 aspect≈0.46，
@@ -1970,8 +1892,18 @@ function frameResident() {
   leaveResidentEye();
   if (opt.cut !== 1.2) { opt.cut = 1.2; syncCutBtns(); sync(); }
   const target = resident.position.clone().add(new THREE.Vector3(0, .85, 0));
-  const offset = new THREE.Vector3(1.4, 1.7, 2.0).applyAxisAngle(new THREE.Vector3(0, 1, 0), resident.rotation.y);
-  flyTo(pose(target, target.clone().add(offset)), 700);
+  /* 相机位置必须留在房间里：人一坐下往往贴着墙（小孩房的椅子离西墙 880mm，
+   * 还正对着书桌），固定退 2m 会退到墙外 —— 画面被剖切墙的深色顶面糊成一块黑板。
+   * pickResidentCamera 依次试前方 / 前左 / 前右 / 更近的前方 / 背后，
+   * 挑第一个既在房间里、又不扎进家具的位置。 */
+  const room = planGeometry().ROOMS?.find(r => r.poly && inPoly([resident.position.x * 1000 + OX, resident.position.z * 1000 + OY], r.poly));
+  const picked = pickResidentCamera(
+    [resident.position.x * 1000 + OX, resident.position.z * 1000 + OY],
+    resident.rotation.y, room?.poly,
+    { distance: 1600, height: 1.85, furniture: state.furniture },
+  );
+  const eye = new THREE.Vector3(wx(picked.eye[0]), picked.height, wz(picked.eye[1]));
+  flyTo(pose(target, eye), 700);
 }
 function sitResident(fid) {
   const f = getF(fid);
@@ -2348,7 +2280,14 @@ window.View3D = {
     const h = rc.intersectObjects(scene.children, true).find(i => i.object.isMesh);
     if (!h) return null;
     const m = h.object.material, one = Array.isArray(m) ? m[0] : m;
-    return { name:h.object.name || h.object.type, room:h.object.userData.room, fid:h.object.userData.fid,
+    /* 家具的 fid / type 写在 group 上（finalizeFurniture），mesh 自己没有 ——
+     * 不往上找父链的话探针永远只能报「某个 Mesh」，没法回答「这是哪件家具」。 */
+    let fid = h.object.userData.fid ?? null, type = h.object.userData.type ?? null;
+    for (let p = h.object; p && !fid; p = p.parent){
+      fid = p.userData?.fid ?? null;
+      type = type ?? p.userData?.type ?? null;
+    }
+    return { name:h.object.name || h.object.type, room:h.object.userData.room, fid, type,
              mat:one?.type, color:one?.color?.getHexString?.(), emissive:one?.emissive?.getHexString?.(),
              emissiveIntensity:one?.emissiveIntensity, dist:+h.distance.toFixed(2) };
   },
