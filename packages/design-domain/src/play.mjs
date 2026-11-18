@@ -708,6 +708,7 @@ export function autoLayout(plan, { style = null, styleId = null, templates = nul
     demolished: [],
     measures: [],
     planId: plan.meta?.id ?? 'three-bedroom',
+    ...(plan.architecture ? { architecture: structuredClone(plan.architecture) } : {}),
     ...(theme ? { styleId: theme.id } : {}),
   };
 }

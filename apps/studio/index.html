@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#fffdf9">
-<title>全屋平面图工坊</title>
+<title>人人都是设计师 · 我的小屋</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/src/client/styles.css">
 <script type="importmap">
@@ -18,6 +18,7 @@
   "@floorplan/design-domain/plan":"/pkg/design-domain/src/plan/index.mjs",
   "@floorplan/design-domain/plan/library":"/pkg/design-domain/src/plan/library.mjs",
   "@floorplan/design-domain/challenges":"/pkg/design-domain/src/challenges.mjs",
+  "@floorplan/design-domain/architecture":"/pkg/design-domain/src/architecture.mjs",
   "@floorplan/design-domain/play":"/pkg/design-domain/src/play.mjs",
   "@floorplan/design-domain/schemes":"/pkg/design-domain/src/schemes.mjs",
   "@floorplan/design-domain/schedule":"/pkg/design-domain/src/schedule.mjs",
@@ -35,7 +36,7 @@
       <button class="btn chip" id="tgLib" data-en="◧ Library">◧ 家具库</button>
       <button class="btn chip" id="tgPanel" data-en="Properties ◨">属性 ◨</button>
     </div>
-    <div class="brand"><b data-en="Floorplan Studio">全屋平面图工坊</b><span id="subtitle">原始户型 1:60 · 尺寸单位 mm</span></div>
+    <div class="brand"><b data-en="My Little Home">人人都是设计师</b><span id="subtitle">原始户型 1:60 · 尺寸单位 mm</span></div>
     <div class="grp seg" id="viewSeg" title="切换 2D / 3D (T)" data-en-title="Switch 2D / 3D (T)">
       <span class="pill"></span>
       <button class="btn" data-view="2d" data-en="2D Plan">2D 平面</button>
@@ -218,6 +219,13 @@
 
     <!-- 选中家具的浮动操作条（3D 里点一下家具就出现） -->
     <div id="furnBar" hidden></div>
+    <div id="residentHud" hidden><span id="residentCaption">住进自己的设计</span><div>
+  <button class="btn" id="residentEye">坐姿视角</button>
+  <button class="btn" id="residentOutside">看看自己</button>
+  <button class="btn" id="residentStand">起身</button>
+  <button class="btn" id="residentWalk">在家走走</button>
+  <button class="btn" id="residentEdit">继续布置</button>
+  <button class="btn" id="residentPhoto">拍张照片</button></div></div>
 
     <!-- 沉浸出片层：只有画面 + 角标 + 两个按钮 -->
     <div id="cineHud" hidden>
@@ -259,5 +267,7 @@
 <script type="module" src="/src/client/photo-plan.js"></script>
 <script type="module" src="/src/client/ai-compare.js"></script>
 <script type="module" src="/src/client/scene3d.js"></script>
+<script type="module" src="/src/client/home-life.js"></script>
+<script type="module" src="/src/client/structure-panel.js"></script>
 </body>
 </html>

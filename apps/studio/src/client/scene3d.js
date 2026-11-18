@@ -5,6 +5,7 @@
  *  3D → 2D：反向——家具收起、墙体下沉、镜头回到正俯视并淡出到平面图。
  * ============================================================ */
 import * as THREE from 'three';
+import { isSeat, seatPose, createHomeAvatar, disposeHomeAvatar, animateHomeAvatar } from './view3d/home-avatar.mjs';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {PointerLockControls} from 'three/addons/controls/PointerLockControls.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
@@ -16,6 +17,7 @@ import {
   darker, lighter, legs, metal, chrome, hwMat, blackMetal, mirror, ceramic, fabric,
   woodM, screenMat, glowMat, pull, knob, fronts, vasePts, vase, tableLamp, plate,
 } from './view3d/kit.mjs';
+import { findHomePath } from './core/home-navigation.mjs';
 import { getFurnitureType } from './core/plugin.mjs';
 /* 换色色板与 2D 属性面板共用一份，避免两边可选颜色不一致 */
 import { FABRIC_SWATCHES as SWATCHES, sameHex as sameColor } from './render/color.mjs';
@@ -191,7 +193,7 @@ function init(){
   const cv = renderer.domElement; let downAt = null, look = null;
   cv.addEventListener('pointerdown', e => {
     downAt = [e.clientX, e.clientY]; closeDrawers();
-    if (touchWalk && !look){ look = {id:e.pointerId, x:e.clientX, y:e.clientY}; cv.setPointerCapture(e.pointerId); }
+    if (touchWalk && !residentWalking && !look){ look = {id:e.pointerId, x:e.clientX, y:e.clientY}; cv.setPointerCapture(e.pointerId); }
   });
   cv.addEventListener('pointermove', e => {
     if (!look || e.pointerId !== look.id) return;
@@ -896,7 +898,7 @@ function buildArch(){
     const leaf = box(L, dh, .04, mat(d.entry ? '#6b4f3a' : '#efe6d8', {roughness:.5}), L/2);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(.03, 12, 8), metal()); knob.position.set(L - .07, Math.min(1, dh - .05), 0); knob.scale.z = 2.2;
     pivot.add(leaf, knob);
-    const ang = v => Math.atan2(-v[1], v[0]), door = {pivot, a0:ang(d.c), a1:ang(d.o), open:true};
+    const ang = v => Math.atan2(-v[1], v[0]), door = {pivot, length:L, a0:ang(d.c), a1:ang(d.o), open:true};
     if (door.a1 - door.a0 > Math.PI) door.a1 -= Math.PI*2; if (door.a0 - door.a1 > Math.PI) door.a1 += Math.PI*2;
     door.cur = door.a1; pivot.rotation.y = door.cur; leaf.userData.door = knob.userData.door = door;
     doors.push(door); archUp.add(pivot);
@@ -940,10 +942,11 @@ function buildLabels(){
 // 只重建变化的部分
 function sync(force){
   if (!inited || (!active && !force)) return;
-  const a = JSON.stringify([state.rooms, state.demolished, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, opt.cut]);
-  if (force || a !== sigArch){ sigArch = a; buildArch(); }
-  if (force || f !== sigFurn){ sigFurn = f; buildFurn(); }
+  const a = JSON.stringify([state.rooms, state.demolished, state.architecture, opt.cut]), f = JSON.stringify(state.furniture), l = JSON.stringify([state.rooms, state.architecture, opt.cut]);
+  if (force || a !== sigArch){ sigArch = a; residentRoute = null; buildArch(); }
+  if (force || f !== sigFurn){ sigFurn = f; residentRoute = null; buildFurn(); }
   if (force || l !== sigLabels){ sigLabels = l; buildLabels(); }
+  syncResident();
 }
 
 // CSS2DRenderer 只看标签自身的 visible，不继承父级，所以逐个设置
@@ -1126,7 +1129,7 @@ function camTween(A, B, e){
 function setPose(P){ camera.position.copy(P.p); orbit.target.copy(P.t); camera.lookAt(P.t); }
 function animate(dur, fn){ return new Promise(res => { anim = {t0:performance.now(), dur, fn, res}; }); }
 const wait = ms => new Promise(r => setTimeout(r, ms));
-function flyTo(B, dur = 900, fov = null){ fly = {t0:performance.now(), dur, A:curPose(), B, fov0:camera.fov, fov1:fov}; }
+function flyTo(B, dur = 900, fov = null){ leaveResidentEye(); fly = {t0:performance.now(), dur, A:curPose(), B, fov0:camera.fov, fov1:fov}; }
 function flyToRoom(id){
   const r = planGeometry().ROOMS.find(r => r.id === id), xs = r.poly.map(p => p[0]), ys = r.poly.map(p => p[1]);
   const t = new THREE.Vector3(wx((Math.min(...xs)+Math.max(...xs))/2), .6, wz((Math.min(...ys)+Math.max(...ys))/2));
@@ -1164,6 +1167,8 @@ async function exit(){
    * 否则会在 undefined 上赋值，抛 TypeError 把调用方的状态机一起带崩。 */
   if (!inited) { active = false; stage.classList.remove('is3d', 'animating'); return; }
   /* 材质浮层属于 3D，回 2D 必须一起收起，否则会浮在平面图上 */
+  stopResidentWalk();
+  leaveResidentEye();
   const mp = $('#matPanel'); if (mp) mp.hidden = true;
   $('#matBtn')?.classList.remove('on');
   if (opt.cine) cinema(false);            // 沉浸模式下切回 2D，先把界面还回来
@@ -1383,6 +1388,10 @@ function lookBy(dx, dy){
   eul.setFromQuaternion(camera.quaternion);
   eul.y += dx * .005; eul.x = THREE.MathUtils.clamp(eul.x + dy * .005, -1.35, 1.35);
   camera.quaternion.setFromEuler(eul);
+  if (residentEye) {
+    const forward = new THREE.Vector3(); camera.getWorldDirection(forward);
+    orbit.target.copy(camera.position).addScaledVector(forward, 2);
+  }
 }
 function startTouchWalk(){
   touchWalk = true;
@@ -1408,6 +1417,8 @@ function bindJoystick(){
 }
 function setMode(m){
   if (anim) return;
+  stopResidentWalk();
+  leaveResidentEye();
   opt.mode = m; syncModeBtns();
   if (m === 'walk'){
     select(null);
@@ -1437,7 +1448,7 @@ function syncDetails(){
 function blocked(x, z, r = .22){
   for (const [x0, z0, x1, z1] of colliders) if (x > x0 - r && x < x1 + r && z > z0 - r && z < z1 + r) return true;
   for (const d of doors){
-    const a = d.pivot.rotation.y, px = d.pivot.position.x, pz = d.pivot.position.z, ex = px + Math.cos(a)*.9, ez = pz - Math.sin(a)*.9;
+    const a = d.pivot.rotation.y, px = d.pivot.position.x, pz = d.pivot.position.z, ex = px + Math.cos(a)*d.length, ez = pz - Math.sin(a)*d.length;
     const t = clamp01(((x-px)*(ex-px) + (z-pz)*(ez-pz)) / ((ex-px)**2 + (ez-pz)**2));
     if (Math.hypot(x - (px + t*(ex-px)), z - (pz + t*(ez-pz))) < r*.8) return true;
   }
@@ -1460,6 +1471,9 @@ function stepWalk(dt){
 }
 addEventListener('keydown', e => {
   if (!active || (e.target instanceof Element && e.target.matches('input,select,textarea'))) return;
+  if (e.code === 'Escape' && residentWalking){ stopResidentWalk(); return; }
+  if (e.code === 'KeyE' && residentWalking){ const door=doors.find(d=>Math.hypot(d.pivot.position.x-resident.position.x,d.pivot.position.z-resident.position.z)<2); if(door) door.open=!door.open; }
+  if (e.code === 'Escape' && residentEye){ leaveResidentEye(); frameResident(); return; }
   if (e.code === 'Escape' && opt.cine){ cinema(false); return; }
   if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && opt.mode === 'orbit'){ cinema(); return; }
   keys[e.code] = true;
@@ -1598,6 +1612,7 @@ function shotPose(kind){
 }
 
 function shotTo(kind){
+  leaveResidentEye();
   if (!active) return;
   curShot = kind; syncShotBtns();
   if (opt.mode === 'walk') setMode('orbit');
@@ -1682,6 +1697,7 @@ function bindSceneBar(){
 
 /* 沉浸：所有面板收起，只剩画面。拖动时暂停自动环绕，松手 3 秒后再转。 */
 function cinema(on){
+  leaveResidentEye();
   if (on === undefined) on = !opt.cine;
   if (on && !active) return false;
   if (on === opt.cine) return opt.cine;
@@ -1832,12 +1848,13 @@ function syncFurnBar(){
   const f = ui.sel?.kind === 'furn' ? getF(ui.sel.id) : null;
   const dev = f ? deviceOf(f.type) : null;
   const devOn = !!f && !!deviceOn.get(f.id);
-  const key = f ? `${f.id}|${f.name}|${f.color}|${f.rot}|${devOn ? 1 : 0}` : '';
+  const key = `${active}|${opt.mode}|${opt.cine}|${f ? `${f.id}|${f.name}|${f.color}|${f.rot}|${devOn ? 1 : 0}` : ''}`;
   if (key === fbKey) return;
   fbKey = key;
   if (!f || !active || opt.mode !== 'orbit' || opt.cine){ el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
   el.innerHTML = `<span class="fb-name">${esc(f.name)}</span><i class="fb-dot"></i>
+    ${isSeat(f) ? `<button class="btn primary" data-fb="sit">${tr('坐下看看', 'Sit here')}</button>` : ''}
     ${dev ? `<button class="btn fb-power${devOn ? ' on' : ''}" data-fb="power" title="${esc(tr('开关这件设备', 'Switch this device'))}">⏻ ${esc(tr(devOn ? dev.off : dev.on, devOn ? 'Off' : 'On'))}</button><i class="fb-dot"></i>` : ''}
     <button class="btn" data-fb="rotL" title="${tr('逆时针 90°', 'Rotate left 90°')}">↺</button>
     <button class="btn" data-fb="rotR" title="${tr('顺时针 90°', 'Rotate right 90°')}">↻</button>
@@ -1851,7 +1868,8 @@ function syncFurnBar(){
     const b = e.target.closest('[data-fb]'); if (!b) return;
     const api = window.FloorplanCore?.api; if (!api) return;
     const act = b.dataset.fb;
-    if (act === 'rotL') api.rotateSelected(-90);
+    if (act === 'sit') sitResident(f.id);
+    else if (act === 'rotL') api.rotateSelected(-90);
     else if (act === 'rotR') api.rotateSelected(90);
     else if (act === 'dup') api.duplicateSelected();
     else if (act === 'del') api.removeSelected();
@@ -1884,6 +1902,7 @@ function bindUI(){
   document.addEventListener('pointerlockerror', () => { if (active && opt.mode === 'walk') startTouchWalk(); });
   $('#walkExit').onclick = () => setMode('orbit');
   bindJoystick();
+  bindResidentLook();
   syncWalkTexts();
   $('#vIso').onclick = () => { if (opt.mode === 'walk') setMode('orbit'); else flyTo(isoWhole()); };
   $('#vTop').onclick = () => { if (opt.mode === 'walk') setMode('orbit'); flyTo(topWhole()); };
@@ -1910,6 +1929,209 @@ function bindUI(){
   bindSceneBar();
 }
 
+
+/* The resident belongs to the viewing experience, separate from exported architecture. */
+let residentRoute = null, residentWalking = false, residentPhase = 0;
+let resident = null, residentSeat = null, residentStanding = null, residentEye = false, residentSignature = '';
+const residentStyle = { shirt: '#788b76', skin: '#d5a77e', hair: '#41352e' };
+const residentHud = $('#residentHud');
+function residentEvent() {
+  window.dispatchEvent(new CustomEvent('home:resident', { detail: { seated: !!residentSeat, travelling: !!residentRoute } }));
+}
+function leaveResidentEye() {
+  residentEye = false; stage.classList.remove('resident-eye');
+  if (resident) $('#residentCaption').textContent = residentSeat ? '已经坐好 · 从自己的高度看看' : '在自己的小屋里';
+  if (resident) resident.visible = true;
+  if (orbit && opt.mode === 'orbit') orbit.enabled = true;
+}
+function syncResident() {
+  if (!inited) return;
+  const f = residentSeat && getF(residentSeat);
+  if (residentSeat && !isSeat(f)) {
+    residentSeat = null; residentStanding = null; leaveResidentEye(); residentEvent();
+  }
+  const pose = f ? seatPose(f) : residentStanding;
+  residentHud.hidden = !pose;
+  const signature = JSON.stringify([pose, residentStyle, !!residentSeat]);
+  if (signature === residentSignature) return;
+  residentSignature = signature;
+  if (resident) { disposeHomeAvatar(resident); resident = null; }
+  if (!pose) return;
+  resident = createHomeAvatar({ ...residentStyle, seated: !!residentSeat, height: pose.height });
+  resident.position.set(pose.x, 0, pose.z); resident.rotation.y = pose.angle;
+  resident.visible = !residentEye; scene.add(resident);
+  $('#residentEye').disabled = !residentSeat;
+  $('#residentStand').disabled = !residentSeat;
+  $('#residentCaption').textContent = residentSeat ? '已经坐好 · 从自己的高度看看' : '在自己的小屋里';
+  if (residentEye) residentEyeView();
+}
+function frameResident() {
+  if (!resident || anim) return;
+  leaveResidentEye();
+  if (opt.cut !== 1.2) { opt.cut = 1.2; syncCutBtns(); sync(); }
+  const target = resident.position.clone().add(new THREE.Vector3(0, .85, 0));
+  const offset = new THREE.Vector3(1.4, 1.7, 2.0).applyAxisAngle(new THREE.Vector3(0, 1, 0), resident.rotation.y);
+  flyTo(pose(target, target.clone().add(offset)), 700);
+}
+function sitResident(fid) {
+  const f = getF(fid);
+  if (!active || anim || !opt.furn || !isSeat(f)) return false;
+  if (opt.cine) cinema(false);
+  if (opt.mode === 'walk') setMode('orbit');
+  leaveResidentEye();
+  stopResidentWalk();
+  const destination = standPoint(f);
+  if (destination) {
+    const start = residentStanding || destination;
+    const path = findHomePath(start, destination, residentCanWalk);
+    if (!path) { window.FloorplanCore.api.toast('到这把椅子的路被挡住了，请挪开家具或开门。'); return false; }
+    residentSeat = null; residentStanding = {...start}; residentSignature = ''; syncResident();
+    select(null); showLabels(false); frameResident();
+    residentRoute = {points:path, seatId:fid};
+    closeDrawers(); residentEvent();
+    return true;
+  }
+  window.FloorplanCore.api.toast('椅子旁需要留出站立的位置，请先把它挪开一点。');
+  return false;
+}
+function finishResidentSit(fid) {
+  const f = getF(fid); if (!isSeat(f)) return;
+  residentSeat = fid; residentStanding = null;
+  select(null); syncResident(); showLabels(false); frameResident(); closeDrawers(); residentEvent();
+  return true;
+}
+function residentEyeView() {
+  const f = residentSeat && getF(residentSeat);
+  if (!f || !active || anim) return false;
+  const p = seatPose(f);
+  if (opt.cut !== H) { opt.cut = H; syncCutBtns(); sync(); }
+  fly = null; residentEye = true; stage.classList.add('resident-eye');
+  camera.fov = ROOM_FOV; camera.updateProjectionMatrix();
+  orbit.enabled = false; orbit.autoRotate = false;
+  if (resident) resident.visible = false;
+  camera.position.set(p.x + Math.sin(p.angle)*.04, p.height + .74, p.z + Math.cos(p.angle)*.04);
+  const forward = new THREE.Vector3(Math.sin(p.angle), -.2, Math.cos(p.angle));
+  orbit.target.copy(camera.position).addScaledVector(forward, 2);
+  camera.lookAt(orbit.target);
+  $('#residentCaption').textContent = '拖动画面环顾 · Esc 看看自己';
+  return true;
+}
+function residentClearance(x, z) {
+  let distance = Infinity;
+  for (const item of state.furniture) {
+    if (item.type === 'rug' || item.type === 'tv') continue;
+    const angle = (item.rot || 0)*Math.PI/180;
+    const dx = x - wx(item.cx), dz = z - wz(item.cy);
+    const localX = dx*Math.cos(angle) + dz*Math.sin(angle);
+    const localZ = -dx*Math.sin(angle) + dz*Math.cos(angle);
+    distance = Math.min(distance, Math.hypot(Math.max(0, Math.abs(localX) - M(item.w)/2), Math.max(0, Math.abs(localZ) - M(item.d)/2)));
+  }
+  return distance;
+}
+function standPoint(f) {
+  const p = seatPose(f);
+  // Search beside the seat, keeping the character inside a room and clear of furniture.
+  const candidates = [[0, f.d / 2000 + .4], [f.w / 2000 + .4, 0], [-f.w / 2000 - .4, 0],
+    [0, -f.d / 2000 - .4], [.65, .65], [-.65, .65], [.65, -.65], [-.65, -.65]];
+  const found = candidates.map(([x, z]) => ({
+    x: p.x + x*Math.cos(p.angle) + z*Math.sin(p.angle),
+    z: p.z - x*Math.sin(p.angle) + z*Math.cos(p.angle), angle: p.angle,
+  })).find(c => !blocked(c.x, c.z) && residentClearance(c.x, c.z) > .23
+    && [1, 2, 3, 4].every(step => !blocked(p.x + (c.x-p.x)*step/4, p.z + (c.z-p.z)*step/4, .05))
+    && planGeometry().ROOMS.some(r => inPoly([c.x*1000 + OX, c.z*1000 + OY], r.poly)));
+  return found;
+}
+function standResident() {
+  const f = residentSeat && getF(residentSeat);
+  if (!f || anim) return false;
+  const found = standPoint(f);
+  if (!found) { window.FloorplanCore.api.toast('椅子周围有点挤，先挪开一点家具，再起身。'); return false; }
+  leaveResidentEye(); residentSeat = null; residentStanding = found;
+  syncResident(); frameResident(); residentEvent(); return true;
+}
+
+function residentCanWalk(x,z) {
+  const px=x*1000+OX, py=z*1000+OY, plan=planGeometry();
+  const floor=plan.ROOMS.some(r=>inPoly([px,py],r.poly)) || [...plan.DOORS,...plan.SLIDES].some(o=>px>=o.rect[0] && px<=o.rect[2] && py>=o.rect[1] && py<=o.rect[3]);
+  return floor && !blocked(x,z,.18) && residentClearance(x,z)>.18;
+}
+function stopResidentWalk() {
+  residentRoute=null; residentWalking=false; stage.classList.remove('resident-walking');
+  if (resident) animateHomeAvatar(resident,0,false);
+  if (inited && touchWalk && opt.mode!=='walk') stopTouchWalk();
+  const button=$('#residentWalk'); if(button) button.textContent='在家走走';
+  if(inited) $('#walkExit').textContent=tr('退出漫游', 'Exit walk');
+}
+function startResidentWalk() {
+  if(!active || anim) return false;
+  if(residentWalking) { stopResidentWalk(); return true; }
+  if(residentSeat && !standResident()) return false;
+  if(!residentStanding) { window.FloorplanCore.api.toast('先选一把椅子进屋，再起身走走。'); return false; }
+  leaveResidentEye(); residentRoute=null; residentWalking=true; stage.classList.add('resident-walking');
+  $('#residentWalk').textContent='停下';
+  $('#residentCaption').textContent=COARSE ? '左下摇杆走动 · 拖动环绕 · 点门开关' : 'WASD / 方向键走动 · E 开门 · 拖动环绕';
+  if(COARSE) { startTouchWalk(); $('#walkExit').textContent='结束走动'; }
+  return true;
+}
+function stepResident(dt) {
+  if(!resident || residentSeat || (!residentRoute && !residentWalking)) return;
+  let dx=0,dz=0;
+  if(residentRoute) {
+    if(!getF(residentRoute.seatId)) { stopResidentWalk(); return; }
+    const next=residentRoute.points[0];
+    if(!next) { const id=residentRoute.seatId; residentRoute=null; finishResidentSit(id); return; }
+    const distance=Math.hypot(next.x-resident.position.x,next.z-resident.position.z);
+    if(distance<.035) { residentRoute.points.shift(); return; }
+    const speed=Math.min(1.1*dt,distance); dx=(next.x-resident.position.x)/distance*speed; dz=(next.z-resident.position.z)/distance*speed;
+  } else {
+    const forward=new THREE.Vector3(); camera.getWorldDirection(forward); forward.y=0; forward.normalize();
+    const right=new THREE.Vector3(-forward.z,0,forward.x), move=new THREE.Vector3();
+    move.addScaledVector(forward,Number(!!(keys.KeyW||keys.ArrowUp))-Number(!!(keys.KeyS||keys.ArrowDown))-joy.y);
+    move.addScaledVector(right,Number(!!(keys.KeyD||keys.ArrowRight))-Number(!!(keys.KeyA||keys.ArrowLeft))+joy.x);
+    if(move.length()>1) move.normalize(); move.multiplyScalar(dt*(keys.ShiftLeft ? 1.7 : 1.1)); dx=move.x;dz=move.z;
+  }
+  const before=resident.position.clone();
+  if(residentCanWalk(before.x+dx,before.z)) resident.position.x+=dx;
+  if(residentCanWalk(resident.position.x,before.z+dz)) resident.position.z+=dz;
+  const delta=resident.position.clone().sub(before), moving=delta.lengthSq()>.000001;
+  if(moving) {
+    resident.rotation.y=Math.atan2(delta.x,delta.z); residentPhase+=dt*9;
+    residentStanding={x:resident.position.x,z:resident.position.z,angle:resident.rotation.y};
+    if(!fly) { camera.position.add(delta);orbit.target.add(delta); }
+  } else if(residentRoute) { stopResidentWalk(); window.FloorplanCore.api.toast('前面的路被挡住了，请调整家具或打开门。'); }
+  animateHomeAvatar(resident,residentPhase,moving);
+}
+addEventListener('blur',()=>{ for(const key of Object.keys(keys)) keys[key]=false; });
+
+function bindResidentLook() {
+  const canvas = renderer.domElement;
+  let drag = null;
+  canvas.addEventListener('pointerdown', e => {
+    if (!residentEye) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId); e.stopImmediatePropagation();
+  }, true);
+  canvas.addEventListener('pointermove', e => {
+    if (!residentEye) return;
+    if (drag?.id === e.pointerId) {
+      lookBy(e.clientX - drag.x, e.clientY - drag.y);
+      drag.x = e.clientX; drag.y = e.clientY;
+    }
+    e.stopImmediatePropagation();
+  }, true);
+  for (const event of ['pointerup', 'pointercancel']) canvas.addEventListener(event, e => {
+    if (!residentEye) return;
+    drag = null; e.stopImmediatePropagation();
+  }, true);
+  canvas.addEventListener('wheel', e => { if (residentEye) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+}
+$('#residentEye').onclick = residentEyeView;
+$('#residentOutside').onclick = frameResident;
+$('#residentStand').onclick = standResident;
+$('#residentWalk').onclick = startResidentWalk;
+$('#residentEdit').onclick = () => { leaveResidentEye(); window.FloorplanCore.api.setView('2d'); };
+$('#residentPhoto').onclick = () => { if (active && !anim) shot2x(); };
+
 /* ======================= 主循环 ======================= */
 const clock = new THREE.Clock();
 function startLoop(){ if (!raf){ clock.getDelta(); raf = requestAnimationFrame(loop); } }
@@ -1923,7 +2145,7 @@ function loop(){
     if (fly.fov1 != null){ camera.fov = fly.fov0 + (fly.fov1 - fly.fov0)*e; camera.updateProjectionMatrix(); }
     if (t >= 1) fly = null;
   }
-  else if (opt.mode === 'orbit') orbit.update();
+  else if (opt.mode === 'orbit' && !residentEye) orbit.update();
   else stepWalk(dt);
   doors.forEach(d => { const tg = d.open ? d.a1 : d.a0; d.cur += (tg - d.cur) * Math.min(1, dt*6); d.pivot.rotation.y = d.cur; });
   /* 设备动效：滚筒匀速转，火焰抖一抖。都只在开着的时候跑，关掉就没有开销。 */
@@ -1932,6 +2154,7 @@ function loop(){
     o.scale.y = .82 + Math.sin(now*.014 + o.userData.flick)*.16;
     o.scale.x = o.scale.z = .94 + Math.sin(now*.019 + o.userData.flick)*.06;
   }));
+  stepResident(dt);
   updateSel();
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
@@ -2088,6 +2311,12 @@ window.View3D = {
     return out;
   },
   getMood:() => ({ mood:opt.mood, hour:opt.hour, night:opt.night, cine:opt.cine, shot:curShot }),
+  sitResident, standResident, residentEyeView, startResidentWalk, stopResidentWalk,
+  setResidentStyle(style){
+    for (const key of ['shirt', 'skin', 'hair']) if (/^#[0-9a-f]{6}$/i.test(style[key])) residentStyle[key] = style[key];
+    residentSignature = ''; syncResident();
+  },
+  residentState: () => ({ seatId: residentSeat, seated: !!residentSeat, eye: residentEye, walking: residentWalking, travelling: !!residentRoute, position: resident ? {x:resident.position.x,z:resident.position.z} : null, visible: !!resident?.visible }),
   /* 家具的世界坐标包围盒（米）：量「这件家具到底多大」用。
    * 参数化家具（dsl-*）的意义就在这里 —— 换个尺寸建出来的几何必须真的变了。
    * 自动化验证靠它，比截图比对稳得多（截图看不出 2.08m 还是 2.24m）。 */

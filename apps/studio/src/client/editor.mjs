@@ -19,6 +19,7 @@
  *  外部模块不要触碰本文件内部符号。
  * ============================================================ */
 
+import { resolveArchitecture, movePartition, updateOpening, addOpening } from '@floorplan/design-domain/architecture';
 import { createI18n } from './core/i18n.mjs';
 import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from './core/geometry.mjs';
 import { createStore } from './core/store.mjs';
@@ -60,7 +61,14 @@ const nm = s => i18n.nm(s);
  *   2) apps/studio/data/plans/*.json 放一份（服务端自动注册）
  *   3) 运行时调用 plan-registry 的 registerPlan()
  * 切换户型走 switchPlan()：重新绑定几何常量 + 用新户型的默认布置重置 store。 */
-let plan = activatePlan('three-bedroom');
+let initialPlanId = 'three-bedroom';
+try {
+  const saved = JSON.parse(localStorage.getItem('huxing-design-v1') || 'null');
+  if (saved?.architecture?.base && !listPlans().some(p=>p.id===saved.architecture.planId)) upsertPlan(saved.architecture.base);
+  if (listPlans().some(p => p.id === saved?.planId)) initialPlanId = saved.planId;
+} catch { /* Use the built-in plan when a saved definition cannot be read. */ }
+let basePlan = activatePlan(initialPlanId);
+let plan = basePlan;
 let { WALLS, WINS, DOORS, SLIDES, ROOMS, DIM_CHAINS, ENTRY_MARK } = plan;
 
 let _n = 1;
@@ -75,13 +83,24 @@ const F = (type,name,cx,cy,w,d,rot=0,color) => ({id:uid(),type,name,cx,cy,w,d,ro
  * state 始终指向 store 持有的唯一对象；replace/undo/redo 之后调用 syncState()。 */
 const store = createStore({ defaultState: plan.defaultState, fixState: plan.fixState });
 let state = store.get();
-const syncState = () => { state = store.get(); };
+const syncState = () => {
+  state = store.get(); plan = resolveArchitecture(basePlan, state);
+  ({ WALLS, WINS, DOORS, SLIDES, ROOMS, DIM_CHAINS, ENTRY_MARK } = plan);
+};
 const save = () => store.persist();
 const snap = () => store.snapshot();
 
 function mutate(fn){ store.mutate(fn); syncState(); renderAll(); }
 function commit(before){ store.commit(before); syncState(); }
-function replace(next){ store.replace(next); syncState(); }
+function replace(next){
+  if (next.architecture?.base && next.architecture.planId !== basePlan.id) {
+    if (!listPlans().some(p=>p.id===next.architecture.planId)) upsertPlan(next.architecture.base);
+    basePlan = activatePlan(next.architecture.planId);
+    store.setPlan({ defaultState:basePlan.defaultState, fixState:basePlan.fixState });
+    viewCtl.setBounds(basePlan.bounds);
+  }
+  store.replace(next); syncState();
+}
 
 function undo(){ if (!store.canUndo()) return toast(tr('没有可撤销的操作', 'Nothing to undo')); store.undo(); syncState(); validateSel(); renderAll(); }
 function redo(){ if (!store.canRedo()) return; store.redo(); syncState(); validateSel(); renderAll(); }
@@ -114,7 +133,7 @@ const svg = $('#plan');
 function switchPlan(id, { force = false } = {}){
   if (id === plan.id && !force) return false;
   const next = activatePlan(id);
-  plan = next;
+  basePlan = next; plan = next;
   ({ WALLS, WINS, DOORS, SLIDES, ROOMS, DIM_CHAINS, ENTRY_MARK } = next);
   store.setPlan({ defaultState: next.defaultState, fixState: next.fixState });
   syncState();                     // 必须：setPlan 换了 store 内部的 state 对象，不同步的话
@@ -184,24 +203,30 @@ function renderWalls(){
 function renderOpenings(){
   const WS = 'stroke="#4f7394" stroke-width="1" vector-effect="non-scaling-stroke"';
   let s = '';
-  WINS.forEach(([x0,y0,x1,y1]) => {
+  WINS.forEach(([x0,y0,x1,y1], index) => {
+    s += `<g data-opening="WINS:${index}">`;
     const w = x1-x0, h = y1-y0;
     s += `<rect x="${x0}" y="${y0}" width="${w}" height="${h}" fill="#f7fbfd" ${WS}/>`;
     if (w >= h) [1/3,2/3].forEach(t => s += `<line x1="${x0}" y1="${y0+h*t}" x2="${x1}" y2="${y0+h*t}" ${WS}/>`);
     else [1/3,2/3].forEach(t => s += `<line x1="${x0+w*t}" y1="${y0}" x2="${x0+w*t}" y2="${y1}" ${WS}/>`);
+    s += '</g>';
   });
   const DS = 'stroke="#3d3a34" stroke-width="1" vector-effect="non-scaling-stroke"';
-  DOORS.forEach(d => {
+  DOORS.forEach((d, index) => {
+    s += `<g data-opening="DOORS:${index}">`;
     const [hx,hy] = d.h, L = d.len, T = 40;
     const ox = hx + d.o[0]*L, oy = hy + d.o[1]*L, cx = hx + d.c[0]*L, cy = hy + d.c[1]*L;
     const sweep = d.o[0]*d.c[1] - d.o[1]*d.c[0] > 0 ? 1 : 0;
     const col = d.entry ? '#b5653a' : '#3d3a34';
     s += `<polygon points="${hx},${hy} ${ox},${oy} ${ox+d.c[0]*T},${oy+d.c[1]*T} ${hx+d.c[0]*T},${hy+d.c[1]*T}" fill="#fff" stroke="${col}" stroke-width="${d.entry?1.8:1}" vector-effect="non-scaling-stroke"/>`;
     s += `<path d="M${ox} ${oy}A${L} ${L} 0 0 ${sweep} ${cx} ${cy}" fill="none" ${DS} stroke-dasharray="5 3" opacity=".7"/>`;
+    s += '</g>';
   });
-  SLIDES.forEach(({rect:[x0,y0,x1,y1],v}) => {
+  SLIDES.forEach(({rect:[x0,y0,x1,y1],v}, index) => {
+    s += `<g data-opening="SLIDES:${index}">`;
     if (v){ const L = y1-y0, m = (x0+x1)/2; s += `<rect x="${m-45}" y="${y0}" width="40" height="${L*.55}" fill="#fff" ${DS}/><rect x="${m+5}" y="${y1-L*.55}" width="40" height="${L*.55}" fill="#fff" ${DS}/>`; }
     else { const L = x1-x0, m = (y0+y1)/2; s += `<rect x="${x0}" y="${m-45}" width="${L*.55}" height="40" fill="#fff" ${DS}/><rect x="${x1-L*.55}" y="${m+5}" width="${L*.55}" height="40" fill="#fff" ${DS}/>`; }
+    s += '</g>';
   });
   // 入户标识同样来自户型定义：JSON / 图片户型没有这个字段就不画
   if (ENTRY_MARK?.path) {
@@ -299,7 +324,8 @@ function renderAnnot(){
     return `<text x="${cx}" y="${cy - (hz ? fs*.6 : 0)}" font-size="${fs*.92}" text-anchor="middle" fill="${ink}" ${halo}
       transform="${hz ? '' : `rotate(-90 ${cx} ${cy - fs*.6})`}">${txt}</text>`;
   };
-  DOORS.forEach(d => { s += opening(d.rect, tr('门', 'D')); });
+  DOORS.forEach((d, index) => {
+    s += `<g data-opening="DOORS:${index}">`; s += opening(d.rect, tr('门', 'D')); });
   SLIDES.forEach(d => { s += opening(d.rect, tr('推拉', 'Sl')); });
   WINS.forEach(r => { s += opening(r, tr('窗', 'W')); });
 
@@ -406,6 +432,7 @@ function renderBackdrop(){
 }
 
 function renderAll(){
+  syncState(); renderOpenings(); renderDims();
   renderGrid(); renderRooms(); renderFurn(); renderWalls(); renderLabels(); renderMeasure(); renderAnnot(); renderSel(); renderPanel(); updateHeader();
   window.View3D?.sync();
   window.dispatchEvent(new CustomEvent('floorplan:change'));
@@ -1324,6 +1351,9 @@ const CORE_API = Object.freeze({
     /* 当前户型定义（ROOMS / WALLS / meta / bounds）。
      * 分享卡、导出、Agent 都要读当前户型的几何，只有 id 不够用。 */
     getPlan: () => plan,
+    movePartition: (id, delta) => { replace(movePartition(basePlan,state,id,delta)); renderAll(); },
+    updateOpening: (kind,index,changes) => { replace(updateOpening(basePlan,state,kind,index,changes)); renderAll(); },
+    addOpening: (id,kind,width) => { replace(addOpening(basePlan,state,id,kind,width)); renderAll(); },
     switchPlan,
     getLibrary: () => ({ mats: MATS, library: LIB, nolabel: [...NOLABEL] }),
     /* 方案清单 / 报价：面积、地面材料、家具与造价。
@@ -1409,7 +1439,7 @@ const CORE_API = Object.freeze({
       return styleId;
     },
     autoLayout: styleId => {
-      replace(autoLayoutDomain(plan, { styleId: styleId ?? null }));
+      replace({ ...autoLayoutDomain(plan, { styleId: styleId ?? null }), ...(state.architecture ? {architecture: state.architecture} : {}) });
       ui.sel = null; renderAll();
       return state.furniture.length;
     },

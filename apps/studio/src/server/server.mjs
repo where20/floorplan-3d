@@ -1,3 +1,4 @@
+import { resolveArchitecture } from '@floorplan/design-domain/architecture';
 import { createServer as createHttpServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -187,7 +188,8 @@ async function handleApi(request, response, url, store) {
       });
     }
     const planId = body.planId ?? body.state?.planId ?? DEFAULT_PLAN_ID;
-    const plan = getPlan(planId);
+    const originalPlan = getPlan(planId);
+    const plan = originalPlan && resolveArchitecture(originalPlan, body.state);
     if (!plan) throw apiError(`unknown plan: ${planId}`, 404);
     if (['inspect', 'fix', 'style', 'report'].includes(body.action)) validateSnapshot(body.state);
     /* schedule 的 state 可选：不传就按当前户型自动布置一份再出清单。 */

@@ -998,3 +998,37 @@ body.ac-open{overflow:hidden}
   .sb-mat,.sb-ai{padding:5px 8px!important}
   .sb-mat span,.sb-ai span{display:none}
 }
+
+/* A home starts with something the resident wants from everyday life. */
+.home-card{padding:16px;border-bottom:1px solid var(--line,#e7dfd3);background:#f5f2e9}
+.home-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.home-card h3{margin:0;font-size:15px}.home-card p{line-height:1.65;margin:10px 0}
+#homeWishTitle{font-weight:650;color:#3e5247;font-size:15px}
+.home-detail{font-size:12px;color:#736f64}.home-card summary{cursor:pointer;font-size:12px;padding:8px 0}
+.home-colors{display:flex;gap:16px;margin:8px 0 14px}.home-colors label{display:grid;gap:6px;font-size:12px}
+.home-colors input{width:44px;height:30px;border:1px solid #ded9cd;border-radius:6px;background:transparent;cursor:pointer}
+.home-seat-label{display:block;margin:12px 0 6px;font-size:12px}
+#homeSeat{width:100%;padding:9px;border:1px solid #d6d6c9;border-radius:8px;background:#fffdf8;color:#484d43;font:inherit;font-size:12px}
+.home-try{width:100%;margin-top:10px}.home-wishes{width:min(560px,calc(100vw - 32px));max-height:90dvh;overflow:auto;padding:32px;border:1px solid #e0d8c8;border-radius:24px;background:#faf7ee;color:#3e483e;box-shadow:0 24px 90px #202e2940}
+.home-wishes::backdrop{background:#26382d65;backdrop-filter:blur(6px)}
+.home-wish-heading{display:flex;justify-content:space-between;align-items:center;font-size:12px;letter-spacing:.06em;color:#65745b}
+.home-wishes h2{font-size:36px;line-height:1.25;letter-spacing:-.035em;margin:24px 0 16px;font-weight:650}
+.home-wishes p{font-size:14px;color:#77786a;line-height:1.6}.home-wish-options{display:grid;gap:10px;margin-top:24px}
+.home-wish-options button{text-align:left;padding:18px 20px;border:1px solid #dedccc;background:#fffdf7;border-radius:12px;cursor:pointer;color:#3e483e;font:inherit;transition:background .15s,transform .15s}
+.home-wish-options button:hover{background:#ecf0e3;transform:translateY(-2px)}
+.home-wish-options strong{display:block;font-size:16px;margin-bottom:7px}.home-wish-options span{font-size:12px;color:#77786a;line-height:1.6}
+.home-wishes .home-wish-foot{font-size:11px;margin:22px 0 0}
+#residentHud{position:absolute;z-index:9;top:60px;left:50%;transform:translateX(-50%);padding:10px 14px;border-radius:14px;background:#fffdf5ed;border:1px solid #dddccf;box-shadow:0 8px 30px #263a2820;max-width:calc(100% - 24px);text-align:center;backdrop-filter:blur(12px)}
+#residentHud[hidden],.home-wishes:not([open]){display:none}#stage:not(.is3d) #residentHud{display:none}
+#residentCaption{display:block;color:#59644e;font-size:12px;margin-bottom:8px}#residentHud>div{display:flex;gap:5px;overflow:auto;white-space:nowrap}
+#residentHud .btn{flex-shrink:0;font-size:12px}body.cinema #residentHud{display:none}
+@media(max-width:680px){.home-wishes{padding:24px}.home-wishes h2{font-size:30px}#homeEntry{font-size:11px;padding:5px 7px}#residentHud{top:54px;padding:8px;width:calc(100% - 24px)}#residentHud>div{justify-content:flex-start}.home-wish-options button{padding:15px}}
+
+#stage.resident-eye #hint3d{visibility:hidden}
+.structure-card select{width:100%;padding:8px;border:1px solid #d6d6c9;border-radius:8px;background:#fffdf8;font:inherit;font-size:12px}
+.structure-card form{display:grid;gap:9px;margin:12px 0}.structure-card form label{display:grid;gap:5px;font-size:12px}.structure-card input{width:100%;padding:8px;border:1px solid #d6d6c9;border-radius:7px;background:#fffdf8;font:inherit}
+.structure-card label[hidden]{display:none}.structure-actions{display:flex;flex-wrap:wrap;gap:6px}.structure-picking [data-wall],.structure-picking [data-opening]{cursor:grab;pointer-events:all}.structure-picking .structure-selected{stroke:#cc7546;stroke-width:6px;vector-effect:non-scaling-stroke;paint-order:stroke fill}
+#plan.structure-picking .wall{pointer-events:all;cursor:grab}
+#plan.structure-picking #gOpen,#plan.structure-picking #gOpen *{pointer-events:all;cursor:pointer}
+
+#stage.resident-walking #hint3d{visibility:hidden}
