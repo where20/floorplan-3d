@@ -1,0 +1,21 @@
+{
+  "name": "@floorplan/agent-core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "设计规则工具层：把体检/布置/修复/风格/方案/报价/提示词包成 AI 能调用的工具，能作用于真实户型",
+  "dependencies": {
+    "@floorplan/design-domain": "workspace:*",
+    "@floorplan/plan-bridge": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./home": "./src/home.mjs",
+    "./tools": "./src/tools.mjs",
+    "./summary": "./src/summary.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/index.mjs && node --check src/home.mjs && node --check src/tools.mjs && node --check src/summary.mjs"
+  }
+}

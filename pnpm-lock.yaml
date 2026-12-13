@@ -42,6 +42,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/view3d-kit
 
+  packages/agent-core:
+    dependencies:
+      '@floorplan/design-domain':
+        specifier: workspace:*
+        version: link:../design-domain
+      '@floorplan/plan-bridge':
+        specifier: workspace:*
+        version: link:../plan-bridge
+
   packages/design-domain: {}
 
   packages/plan-bridge:
