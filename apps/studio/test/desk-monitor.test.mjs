@@ -4,9 +4,9 @@
  * 视线被一整块显示器糊满。原因是显示器屏体中心放在 0.865 m、屏体高 0.37 m，
  * 下沿只有 0.68 m，而台面上表面在 0.7325 m —— **陷进台面 52 mm**。
  *
- * buildFurnitureBuiltin 住在 scene3d.js 里（依赖 DOM / three.js），没法直接 import，
- * 所以这里从源码里取书桌那一段，按同样的算式复算一遍屏体下沿，
- * 断言它确实高出台面。源码一改，这条立刻红。 */
+ * buildFurnitureBuiltin 住在共享建模层 packages/view3d-kit/src/furniture.mjs 里
+ * （依赖 three.js），没法直接 import，所以这里从源码里取书桌那一段，
+ * 按同样的算式复算一遍屏体下沿，断言它确实高出台面。源码一改，这条立刻红。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -14,12 +14,12 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const src = await readFile(join(here, '../src/client/scene3d.js'), 'utf8');
+const src = await readFile(join(here, '../../../packages/view3d-kit/src/furniture.mjs'), 'utf8');
 
 /** 取出 `case 'desk': { ... }` 那一段（到下一个 case 为止） */
 function deskCase(){
   const start = src.indexOf("case 'desk':");
-  assert.ok(start > 0, 'scene3d.js 里找不到书桌的构造');
+  assert.ok(start > 0, 'view3d-kit/furniture.mjs 里找不到书桌的构造');
   const end = src.indexOf("case '", start + 10);
   return src.slice(start, end > 0 ? end : src.length);
 }

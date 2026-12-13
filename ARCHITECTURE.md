@@ -52,13 +52,14 @@ packages/design-domain/        @floorplan/design-domain — reusable rules
   src/photo-vision.mjs          bitmap → wall lines / rooms (pure): grayscale / Otsu / door-gap bridging
 packages/view3d-kit/           @floorplan/view3d-kit — the shared 3D modelling layer
   src/kit.mjs                  materials + geometry + furniture parts     (pure)
+  src/furniture.mjs            内建家具模型 45 品类（由 scene3d.js 提取）  (pure)
   src/parts.mjs                parts spec → THREE.Group (declarative furniture)
   src/parts-kit.mjs            the 34-piece parts library
   src/parts-spec.mjs           furniture part-program: validate / expand / fingerprint (pure)
   src/mesh-export.mjs          OBJ + binary STL serialisers              (pure)
   src/room-camera.mjs          per-room camera choice + clearance       (pure)
   vendor/three/                three.js r160 — one copy for every app
-  test/                        70 tests
+  test/                        74 tests
 packages/plan-bridge/          @floorplan/plan-bridge — live home ↔ design plan
   src/units.mjs                metre ↔ millimetre                       (pure)
   src/aliases.mjs              furniture / floor type tables            (pure)

@@ -15,6 +15,10 @@ import { LIB } from '../../../packages/design-domain/src/plan/library.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const scene3d = readFileSync(resolve(ROOT, 'apps/studio/src/client/scene3d.js'), 'utf8');
+/* 内建家具模型已提升为共享建模层：设备类型的建模 case 现在在那里，
+ * 而 paintDevice 的动画分支仍在 scene3d.js 里。扫源码时两处都要算上。 */
+const furniture = readFileSync(resolve(ROOT, 'packages/view3d-kit/src/furniture.mjs'), 'utf8');
+const models = `${furniture}\n${scene3d}`;
 
 /* paintDevice() 支持的动画分支。新增 kind 必须同时在 scene3d.js 里实现，
  * 否则开关会「状态变了但画面没动」—— 这种半死状态最难查。 */
@@ -54,16 +58,17 @@ test('每个设备类型都能在 2D 家具库里摆出来', () => {
 });
 
 test('每个设备类型在 3D 里都有自己的模型分支（不能渲染成灰盒子）', () => {
-  const missing = types.filter(t => !new RegExp(`case '${t}'`).test(scene3d));
-  assert.deepEqual(missing, [], `scene3d.js 缺这些类型的建模 case：${missing.join(', ')}`);
+  const missing = types.filter(t => !new RegExp(`case '${t}'`).test(models));
+  assert.deepEqual(missing, [], `3D 建模缺这些类型的 case：${missing.join(', ')}`);
 });
 
 test('paintDevice 覆盖所有 kind，且每类都有可标记部件', () => {
   for (const k of KINDS) assert.match(scene3d, new RegExp(`case '${k}'`), `paintDevice 缺 ${k} 分支`);
   /* 部件标记是整套交互的钩子：没有 actor，开关就找不到要改谁。
-   * 柜门标记写在 kit.mjs 的 fronts() 里，所以两份源码一起扫。 */
+   * 柜门标记写在 kit.mjs 的 fronts() 里，模型里的标记在 furniture.mjs 里，
+   * 所以三份源码一起扫。 */
   const kit = readFileSync(resolve(ROOT, 'packages/view3d-kit/src/kit.mjs'), 'utf8');
-  const marked = new Set([...`${scene3d}\n${kit}`.matchAll(
+  const marked = new Set([...`${models}\n${kit}`.matchAll(
     /actor\([^\n]*,\s*'([a-z]+)'\)|userData\.actor\s*=\s*'([a-z]+)'/g)].map(m => m[1] || m[2]));
   for (const need of ['lamp', 'screen', 'door', 'inner', 'drum', 'panel', 'flap', 'flame', 'water']) {
     assert.ok(marked.has(need), `没有任何部件被标成 '${need}'，对应 kind 永远是空转`);

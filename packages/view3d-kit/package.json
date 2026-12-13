@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.mjs",
     "./kit": "./src/kit.mjs",
+    "./furniture": "./src/furniture.mjs",
     "./parts": "./src/parts.mjs",
     "./parts-kit": "./src/parts-kit.mjs",
     "./parts-samples": "./src/parts-samples.mjs",
@@ -19,6 +20,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/index.mjs && node --check src/kit.mjs && node --check src/parts.mjs && node --check src/parts-kit.mjs && node --check src/parts-samples.mjs && node --check src/parts-param.mjs && node --check src/parts-spec.mjs && node --check src/mesh-export.mjs && node --check src/room-camera.mjs && node --check src/geometry.mjs && node --check node/three-resolver.mjs && node --check node/three-resolver-hooks.mjs"
+    "check": "node --check src/index.mjs && node --check src/kit.mjs && node --check src/furniture.mjs && node --check src/parts.mjs && node --check src/parts-kit.mjs && node --check src/parts-samples.mjs && node --check src/parts-param.mjs && node --check src/parts-spec.mjs && node --check src/mesh-export.mjs && node --check src/room-camera.mjs && node --check src/geometry.mjs && node --check node/three-resolver.mjs && node --check node/three-resolver-hooks.mjs"
   }
 }

@@ -28,3 +28,5 @@ export {
 export { buildParts, isPartsSpec } from './parts.mjs';
 export { DSL_FURNITURE, KIT_META, listKitFurniture, buildParametric, parametrizeSpec } from './parts-kit.mjs';
 export { SAMPLE_PARTS } from './parts-samples.mjs';
+/* 内建家具模型（45 个品类，需要 three） */
+export { buildFurnitureBuiltin, buildFurniture, BUILTIN_TYPES } from './furniture.mjs';

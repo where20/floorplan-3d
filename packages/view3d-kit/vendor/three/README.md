@@ -31,20 +31,35 @@
   - `examples/jsm/geometries/RoundedBoxGeometry.js`
   - `examples/jsm/exporters/GLTFExporter.js`（3D 模型导出 .glb，含它的依赖 `utils/TextureUtils.js`）
   - `examples/jsm/utils/TextureUtils.js`
+  - `examples/jsm/postprocessing/*`（EffectComposer / RenderPass / UnrealBloomPass / OutputPass
+    及其依赖 Pass / ShaderPass / MaskPass）
+  - `examples/jsm/lines/*`（LineSegments2 / LineSegmentsGeometry / LineMaterial）
+  - `examples/jsm/shaders/*`（CopyShader / LuminosityHighPassShader / OutputShader）
 - 许可证：MIT（见每个文件头部的 license 声明），版权归 three.js 作者所有
 
+> 仓库里**只有这一份 three**：工作台与家庭看板是同一个页面生态，
+> 两份 three 会让 `instanceof` 之类的判断失效，所以新增 `three/addons/...`
+> 的 import 时，一定要把对应文件一起拷进来。
+
 ## 升级方式
+
+jsDelivr 在本机经常连不上（实测 `curl` 连接被重置），优先走 npm registry 整包取：
+
+```bash
+cd <临时目录>
+npm pack three@<新版本>          # 得到 three-<版本>.tgz
+tar -xzf three-<版本>.tgz        # 解出 package/examples/jsm/…
+# 把需要的文件拷进 packages/view3d-kit/vendor/three/examples/jsm/
+```
+
+若 jsDelivr 可用，也可以按文件取：
 
 ```bash
 B=https://cdn.jsdelivr.net/npm/three@<新版本>
 curl -s -o vendor/three/three.module.js "$B/build/three.module.js"
-for f in controls/OrbitControls.js controls/PointerLockControls.js \
-         environments/RoomEnvironment.js renderers/CSS2DRenderer.js \
-         geometries/RoundedBoxGeometry.js exporters/GLTFExporter.js \
-         utils/TextureUtils.js; do
+for f in controls/OrbitControls.js …; do
   curl -s -o "vendor/three/examples/jsm/$f" "$B/examples/jsm/$f"
 done
 ```
 
 升级后要跑一遍 3D 验证（`window.View3D.available()` 为 true、能进出 3D、控制台零报错）。
-新增 `three/addons/...` 的 import 时，记得把对应文件一起拷进来，否则浏览器会 404。
