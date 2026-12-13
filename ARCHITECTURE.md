@@ -22,11 +22,9 @@ apps/studio/                    @floorplan/studio — the runnable app
     photo-plan.js               guided 3-step photo workbench + offline auto-detection
     scene3d.js                  Three.js r160 scene orchestration (cameras, lights, picking, render mode)
     view3d/
-      kit.mjs                   3D modelling kit: materials + geometry + furniture parts
-      parts.mjs                 parts spec -> THREE.Group (declarative furniture)
-      parts-samples.mjs         three sample pieces written purely as specs
+      home-avatar.mjs           resident avatar animation
+      parts-kit-reg.mjs         registers the Parts DSL furniture into the editor
     styles.css                  all styling, incl. the responsive/mobile layer
-  vendor/three/                 three.js r160 + the 6 addons we use (served locally, MIT)
     core/
       geometry.mjs              area / perimeter / bbox / point-in-poly  (pure)
       store.mjs                 state + undo/redo + persistence          (pure)
@@ -34,15 +32,14 @@ apps/studio/                    @floorplan/studio — the runnable app
       i18n.mjs                  zh / zht / en runtime                    (pure)
       plan-registry.mjs         plan / material / furniture sources
       plugin.mjs                runtime registration of new furniture & materials
-      parts-spec.mjs            furniture part-program: validate / expand / fingerprint (pure)
-      mesh-export.mjs           OBJ + binary STL serialisers                    (pure)
+      home-navigation.mjs       room-to-room paths for the resident avatar
     render/
       defs.mjs                  SVG <defs> material patterns              (pure)
       furniture-svg.mjs         2D furniture glyphs                       (pure)
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               292 tests
+  test/*.test.mjs               241 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
@@ -53,6 +50,25 @@ packages/design-domain/        @floorplan/design-domain — reusable rules
   src/ai-shot.mjs               shot pose → frame analysis → photoreal prompt (pure)
   src/photo-plan.mjs            room spec → plan geometry (pure): scale / walls / dims
   src/photo-vision.mjs          bitmap → wall lines / rooms (pure): grayscale / Otsu / door-gap bridging
+packages/view3d-kit/           @floorplan/view3d-kit — the shared 3D modelling layer
+  src/kit.mjs                  materials + geometry + furniture parts     (pure)
+  src/parts.mjs                parts spec → THREE.Group (declarative furniture)
+  src/parts-kit.mjs            the 34-piece parts library
+  src/parts-spec.mjs           furniture part-program: validate / expand / fingerprint (pure)
+  src/mesh-export.mjs          OBJ + binary STL serialisers              (pure)
+  src/room-camera.mjs          per-room camera choice + clearance       (pure)
+  vendor/three/                three.js r160 — one copy for every app
+  test/                        70 tests
+packages/plan-bridge/          @floorplan/plan-bridge — live home ↔ design plan
+  src/units.mjs                metre ↔ millimetre                       (pure)
+  src/aliases.mjs              furniture / floor type tables            (pure)
+  src/footprint.mjs            the furniture footprint table           (pure)
+  src/geometry.mjs             rectangle-union outline ↔ polygon split (pure)
+  src/walls.mjs                rooms + openings → walls                (pure)
+  src/openings.mjs             door / window / opening conversion      (pure)
+  src/live-to-design.mjs       live home → design plan + state         (pure)
+  src/design-to-live.mjs       design plan + state → live home         (pure)
+  test/                        39 tests
 skills/floorplan-studio/       Agent Skill: SKILL.md + zero-dependency play.mjs CLI
 docs/model-dsl.md              furniture part-program (Parts DSL) reference
 llms.txt                       a model-readable index of this codebase

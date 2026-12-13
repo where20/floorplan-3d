@@ -1,0 +1,23 @@
+{
+  "name": "@floorplan/plan-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "户型双向桥：实时家庭模型（米）↔ 设计领域层（mm）",
+  "dependencies": {
+    "@floorplan/design-domain": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./aliases": "./src/aliases.mjs",
+    "./footprint": "./src/footprint.mjs",
+    "./geometry": "./src/geometry.mjs",
+    "./walls": "./src/walls.mjs",
+    "./live-to-design": "./src/live-to-design.mjs",
+    "./design-to-live": "./src/design-to-live.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/index.mjs && node --check src/units.mjs && node --check src/aliases.mjs && node --check src/footprint.mjs && node --check src/geometry.mjs && node --check src/walls.mjs && node --check src/openings.mjs && node --check src/live-to-design.mjs && node --check src/design-to-live.mjs"
+  }
+}

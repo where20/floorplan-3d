@@ -19,4 +19,10 @@ importers:
 
   packages/design-domain: {}
 
+  packages/plan-bridge:
+    dependencies:
+      '@floorplan/design-domain':
+        specifier: workspace:*
+        version: link:../design-domain
+
   packages/view3d-kit: {}

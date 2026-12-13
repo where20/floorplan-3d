@@ -95,7 +95,7 @@ pnpm start
 
 开发模式使用 `pnpm dev`，语法检查使用 `pnpm check`，测试使用 `pnpm test`。直接打开 `apps/studio/index.html` 仍可使用核心编辑器和离线挑战，但云端方案库需要服务端。
 
-> Three.js（r160）已随仓库放在 `apps/studio/vendor/three/`，由服务端直接提供，**打开 3D 不需要联网**；此前走 jsDelivr CDN 时实测首包要 16s。
+> Three.js（r160）已随仓库放在 `packages/view3d-kit/vendor/three/`，由服务端直接提供，**打开 3D 不需要联网**；此前走 jsDelivr CDN 时实测首包要 16s。
 
 ## 可选：开启 AI 精修（不配也能用）
 
@@ -144,8 +144,9 @@ Docker 用 `-e`、systemd 用 `Environment=`、WorkBuddy Sites 在发布设置�
 - 玩法领域层：`packages/design-domain/src/play.mjs`（体检/风格/布置/修复）、`src/photo-plan.mjs`（图片 spec → 户型几何）、`src/photo-vision.mjs`（离线自动识图），都是纯函数，编辑器、服务端 `/api/play`、Skill CLI 三处共用
 - 服务端：Node.js 原生 HTTP API，无运行时依赖；`src/server/vision.mjs` 是可插拔视觉模型代理（MiniMax 预设，本机有凭据自动启用 / 线上默认关闭）
 - REST 新增：`GET /api/vision/status`（公开状态，不含密钥）、`POST /api/vision`（服务端转发图片并解析出 spec）
-- 3D 建模两层：`view3d/kit.mjs`（几何与材质构件）+ `view3d/parts.mjs`（把零件程序 spec 变成 Object3D）；
-  `core/parts-spec.mjs`（校验/展开/指纹）与 `core/mesh-export.mjs`（OBJ / STL 序列化）都是纯函数，可在 Node 单测
+- 3D 建模两层：`packages/view3d-kit/src/kit.mjs`（几何与材质构件）+ `src/parts.mjs`（把零件程序 spec 变成 Object3D）；
+  `src/parts-spec.mjs`（校验/展开/指纹）与 `src/mesh-export.mjs`（OBJ / STL 序列化）都是纯函数，可在 Node 单测
+- 户型桥：`packages/plan-bridge` 把实时家庭模型（米、房间是矩形）翻译成设计层户型（毫米、房间是多边形），反方向也能回写；设备层（灯 / 空调 / 场景）原样不动
 - 数据层：带 schema 版本、串行写队列和原子替换的 JSON 项目仓库
 - 离线兜底：编辑状态仍会保存在 `localStorage`
 
@@ -211,7 +212,7 @@ parts: {
 - 可用在标量（`r/r2/h/t/radius/R/seg/count`）、向量（`size/at/rot/a/b`）、`profile` 与 `repeat.{count,radius,step}`
 - 求值器是自研词法 + 递归下降解析器，**不用 `eval` / `new Function`** —— spec 可能来自 LLM 或用户输入
 - 件数随尺寸变的零件用 `repeat.count`，不要靠「把尺寸写成 0 来隐藏」——展开校验会直接拒绝 0 尺寸零件
-- 仓库自带 **34 件参数化套件**（`apps/studio/src/client/view3d/parts-kit.mjs`）：床 / 衣柜 / 沙发 / 餐桌 / 冰箱 / 洗衣机… 另有**工厂** `buildParametric(type, {w,d,h})` 可按尺寸现造一件
+- 仓库自带 **34 件参数化套件**（`packages/view3d-kit/src/parts-kit.mjs`）：床 / 衣柜 / 沙发 / 餐桌 / 冰箱 / 洗衣机… 另有**工厂** `buildParametric(type, {w,d,h})` 可按尺寸现造一件
 
 需要按家具实际宽深动态变形、或用贴图与发光材质时，再写 `build3d(f, ctx)`（完整签名见
 [ARCHITECTURE.md](ARCHITECTURE.md)）。两者二选一。
