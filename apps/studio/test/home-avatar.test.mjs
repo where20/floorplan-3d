@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerThreeResolver } from "./three-resolver.mjs";
+import { registerThreeResolver } from '@floorplan/view3d-kit/three-resolver';
 registerThreeResolver();
 const { seatPose, createHomeAvatar, disposeHomeAvatar, animateHomeAvatar } =
   await import("../src/client/view3d/home-avatar.mjs");

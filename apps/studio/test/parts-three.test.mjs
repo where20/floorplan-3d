@@ -16,15 +16,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerThreeResolver } from './three-resolver.mjs';
+import { registerThreeResolver } from '@floorplan/view3d-kit/three-resolver';
 
 registerThreeResolver();
 
 const THREE = await import('three');
-const { buildParts, isPartsSpec } = await import('../src/client/view3d/parts.mjs');
-const { expandSpec } = await import('../src/client/core/parts-spec.mjs');
+const { buildParts, isPartsSpec } = await import('@floorplan/view3d-kit/parts');
+const { expandSpec } = await import('@floorplan/view3d-kit/parts-spec');
 const { DSL_FURNITURE, listKitFurniture, buildParametric, parametrizeSpec } =
-  await import('../src/client/view3d/parts-kit.mjs');
+  await import('@floorplan/view3d-kit/parts-kit');
 
 /** 建一件并量出它的包围盒（米） */
 function bboxOf(group) {
@@ -207,7 +207,7 @@ test('注册：重复登记只警告不抛错（否则整块编辑器会挂）',
 
 test('注册：编辑器真实接线后，34 件全在，且没有一条「already registered」警告', async () => {
   const { registerKitParts } = await import('../src/client/view3d/parts-kit-reg.mjs');
-  const { SAMPLE_PARTS } = await import('../src/client/view3d/parts-samples.mjs');
+  const { SAMPLE_PARTS } = await import('@floorplan/view3d-kit/parts-samples');
   const plugin = await import('../src/client/core/plugin.mjs');
   plugin.resetPlugins();
 

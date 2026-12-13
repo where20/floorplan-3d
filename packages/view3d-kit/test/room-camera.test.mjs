@@ -6,7 +6,7 @@
  * 抽成纯函数之后，这类问题可以直接断言。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickRoomEye, pickResidentCamera, clearanceAt, pointInPoly, MIN_EYE_GAP } from '../src/client/core/room-camera.mjs';
+import { pickRoomEye, pickResidentCamera, clearanceAt, pointInPoly, MIN_EYE_GAP } from '../src/room-camera.mjs';
 
 /* 内置三室的真实数据（packages/design-domain/src/plan/three-bedroom.mjs） */
 const KID = { id:'kid', poly:[[1820,0],[4580,0],[4580,3370],[1820,3370]] };

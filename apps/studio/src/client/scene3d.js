@@ -16,19 +16,19 @@ import {
   asMat, sh, mesh, rot, box, rbox, cyl, lathe, rod, tube, blob, ring, rrect, shell,
   darker, lighter, legs, metal, chrome, hwMat, blackMetal, mirror, ceramic, fabric,
   woodM, screenMat, glowMat, pull, knob, fronts, vasePts, vase, tableLamp, plate,
-} from './view3d/kit.mjs';
+} from '@floorplan/view3d-kit/kit';
 import { findHomePath } from './core/home-navigation.mjs';
 import { getFurnitureType } from './core/plugin.mjs';
 /* 房间机位挑选（纯函数）：见 core/room-camera.mjs 的说明 */
-import { pickRoomEye, pickResidentCamera, pointInPoly as inPoly, ROOM_FOV } from './core/room-camera.mjs';
+import { pickRoomEye, pickResidentCamera, pointInPoly as inPoly, ROOM_FOV } from '@floorplan/view3d-kit/room-camera';
 /* 换色色板与 2D 属性面板共用一份，避免两边可选颜色不一致 */
 import { FABRIC_SWATCHES as SWATCHES, sameHex as sameColor } from './render/color.mjs';
 /* 可交互设备表：哪些家具能开、开了该动哪儿 */
 import { deviceOf } from './render/devices.mjs';
 /* 声明式家具：插件注册 { parts: spec } 时由 buildParts 生成，不必写 three 代码 */
-import { buildParts, isPartsSpec } from './view3d/parts.mjs';
+import { buildParts, isPartsSpec } from '@floorplan/view3d-kit/parts';
 /* 模型导出：OBJ / STL 的序列化是纯函数（可单测），这里只负责收集网格 */
-import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from './core/mesh-export.mjs';
+import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from '@floorplan/view3d-kit/mesh-export';
 /* 干区 / 湿区判定：换地板时不能把卫生间也铺成木地板 */
 import { roomKind } from '@floorplan/design-domain/play';
 import { MATS } from '@floorplan/design-domain/plan/library';

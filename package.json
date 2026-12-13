@@ -9,6 +9,6 @@
     "start:local": "node scripts/start-local-ai.mjs",
     "start:env": "pnpm --filter @floorplan/studio start:env",
     "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs",
-    "test": "pnpm --filter @floorplan/studio test"
+    "test": "pnpm -r test"
   }
 }

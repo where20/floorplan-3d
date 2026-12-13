@@ -7,9 +7,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evalExpr, evalField, parametrize, usesParams } from '../src/client/core/parts-param.mjs';
-import { validateSpec, expandSpec, specSummary } from '../src/client/core/parts-spec.mjs';
-import { DSL_FURNITURE } from '../src/client/view3d/parts-kit.mjs';
+import { evalExpr, evalField, parametrize, usesParams } from '../src/parts-param.mjs';
+import { validateSpec, expandSpec, specSummary } from '../src/parts-spec.mjs';
+import { DSL_FURNITURE } from '../src/parts-kit.mjs';
 
 /* ---------------- 表达式求值 ---------------- */
 

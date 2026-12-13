@@ -21,7 +21,7 @@
 
 import { resolveArchitecture, movePartition, updateOpening, addOpening } from '@floorplan/design-domain/architecture';
 import { createI18n } from './core/i18n.mjs';
-import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from './core/geometry.mjs';
+import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from '@floorplan/view3d-kit/geometry';
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';

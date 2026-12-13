@@ -15,8 +15,8 @@
  * ============================================================ */
 import * as THREE from 'three';
 import { box, rbox, cyl, lathe, rod, blob, ring, shell, mat } from './kit.mjs';
-import { expandSpec } from '../core/parts-spec.mjs';
-import { parametrize, usesParams } from '../core/parts-param.mjs';
+import { expandSpec } from './parts-spec.mjs';
+import { parametrize, usesParams } from './parts-param.mjs';
 
 const m = v => v / 1000;
 const rad = d => (d * Math.PI) / 180;

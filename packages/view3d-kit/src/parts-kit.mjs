@@ -30,7 +30,7 @@
  *    所以这里提供的是**工厂**（按尺寸造一件），不是**目录**（摆一件预制件）。
  * ============================================================ */
 
-import { parametrize } from '../core/parts-param.mjs';
+import { parametrize } from './parts-param.mjs';
 
 /* 常用材质 */
 const WOOD  = '#b98f66';

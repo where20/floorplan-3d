@@ -2,7 +2,7 @@
  * 这些函数不依赖 three，所以在 Node 里直接跑，几何层的正确性由浏览器实测兜底。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSpec, expandSpec, fingerprint, specSummary, SHAPES, PARTS_VERSION } from '../src/client/core/parts-spec.mjs';
+import { validateSpec, expandSpec, fingerprint, specSummary, SHAPES, PARTS_VERSION } from '../src/parts-spec.mjs';
 
 const table = {
   name: 'table',

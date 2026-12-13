@@ -1,0 +1,24 @@
+{
+  "name": "@floorplan/view3d-kit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Three.js 建模层：零件程序、几何、材质构件、模型导出、房间机位",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./kit": "./src/kit.mjs",
+    "./parts": "./src/parts.mjs",
+    "./parts-kit": "./src/parts-kit.mjs",
+    "./parts-samples": "./src/parts-samples.mjs",
+    "./parts-param": "./src/parts-param.mjs",
+    "./parts-spec": "./src/parts-spec.mjs",
+    "./mesh-export": "./src/mesh-export.mjs",
+    "./room-camera": "./src/room-camera.mjs",
+    "./geometry": "./src/geometry.mjs",
+    "./three-resolver": "./node/three-resolver.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/index.mjs && node --check src/kit.mjs && node --check src/parts.mjs && node --check src/parts-kit.mjs && node --check src/parts-samples.mjs && node --check src/parts-param.mjs && node --check src/parts-spec.mjs && node --check src/mesh-export.mjs && node --check src/room-camera.mjs && node --check src/geometry.mjs && node --check node/three-resolver.mjs && node --check node/three-resolver-hooks.mjs"
+  }
+}

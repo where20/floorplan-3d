@@ -2,7 +2,7 @@
  * 这些模块不依赖 DOM，所以能直接在 Node 里跑，回归成本极低。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { area, perim, bbox, aabb, fmt, norm, rect, pointInPoly, closestOnSegment } from '../src/client/core/geometry.mjs';
+import { area, perim, bbox, aabb, fmt, norm, rect, pointInPoly, closestOnSegment } from '@floorplan/view3d-kit/geometry';
 import { createView, PX_MM } from '../src/client/core/view.mjs';
 import * as plugin from '../src/client/core/plugin.mjs';
 import { activatePlan, boundsOf, furnitureMeta, noLabelTypes, listPlans, getPlan, getPlanOrDefault, validateRemotePlan, loadRemotePlans } from '../src/client/core/plan-registry.mjs';

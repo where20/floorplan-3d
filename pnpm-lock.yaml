@@ -13,5 +13,10 @@ importers:
       '@floorplan/design-domain':
         specifier: workspace:*
         version: link:../../packages/design-domain
+      '@floorplan/view3d-kit':
+        specifier: workspace:*
+        version: link:../../packages/view3d-kit
 
   packages/design-domain: {}
+
+  packages/view3d-kit: {}

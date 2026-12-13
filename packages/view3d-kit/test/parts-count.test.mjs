@@ -11,9 +11,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert';
-import { parametrize } from '../src/client/core/parts-param.mjs';
-import { expandSpec } from '../src/client/core/parts-spec.mjs';
-import { DSL_FURNITURE, KIT_META, listKitFurniture } from '../src/client/view3d/parts-kit.mjs';
+import { parametrize } from '../src/parts-param.mjs';
+import { expandSpec } from '../src/parts-spec.mjs';
+import { DSL_FURNITURE, KIT_META, listKitFurniture } from '../src/parts-kit.mjs';
 
 /** 尺寸网格：覆盖窄 / 常 / 宽，以及不同进深 */
 const SIZES = [];

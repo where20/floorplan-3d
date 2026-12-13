@@ -12,14 +12,14 @@
  *  （床还是床、沙发还是沙发），避免两套图例越走越偏。
  * ============================================================ */
 
-import { DSL_FURNITURE, listKitFurniture } from './parts-kit.mjs';
+import { DSL_FURNITURE, listKitFurniture } from '@floorplan/view3d-kit/parts-kit';
 /* 2D 图例复用内建同名类型。
  * 直接 import 不会造成循环：furniture-svg.mjs → core/plugin.mjs，没有回头。 */
 import { furnSVG } from '../render/furniture-svg.mjs';
 /* 三件样例有更细致的 2D 图例（层板 / 灯罩），优先用它们。
  * 注意：这里**只借图例**，不借注册 —— 每个 type 只能注册一次，
  * 两条注册路径抢同一个 type 会让后一条被静默丢弃（只留一条警告）。 */
-import { SAMPLE_SVG } from './parts-samples.mjs';
+import { SAMPLE_SVG } from '@floorplan/view3d-kit/parts-samples';
 
 /** DSL 类型 → 内建同名类型（2D 图例复用；没有同名就不给 svg，走兜底色块） */
 const TWIN = Object.freeze({

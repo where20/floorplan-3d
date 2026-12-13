@@ -62,7 +62,7 @@ test('paintDevice 覆盖所有 kind，且每类都有可标记部件', () => {
   for (const k of KINDS) assert.match(scene3d, new RegExp(`case '${k}'`), `paintDevice 缺 ${k} 分支`);
   /* 部件标记是整套交互的钩子：没有 actor，开关就找不到要改谁。
    * 柜门标记写在 kit.mjs 的 fronts() 里，所以两份源码一起扫。 */
-  const kit = readFileSync(resolve(ROOT, 'apps/studio/src/client/view3d/kit.mjs'), 'utf8');
+  const kit = readFileSync(resolve(ROOT, 'packages/view3d-kit/src/kit.mjs'), 'utf8');
   const marked = new Set([...`${scene3d}\n${kit}`.matchAll(
     /actor\([^\n]*,\s*'([a-z]+)'\)|userData\.actor\s*=\s*'([a-z]+)'/g)].map(m => m[1] || m[2]));
   for (const need of ['lamp', 'screen', 'door', 'inner', 'drum', 'panel', 'flap', 'flame', 'water']) {

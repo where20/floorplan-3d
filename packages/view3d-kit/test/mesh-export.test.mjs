@@ -2,7 +2,7 @@
  * 用两个三角形拼一把「尺子」，就能把顶点数、面索引偏移、STL 字节数全对上。 */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from '../src/client/core/mesh-export.mjs';
+import { objFromMeshes, stlFromMeshes, meshStats, MODEL_FORMATS } from '../src/mesh-export.mjs';
 
 /** 一个正三角形（1 m 边长）+ 它翻转过来的第二个三角 */
 const tri = (name, z = 0) => ({
