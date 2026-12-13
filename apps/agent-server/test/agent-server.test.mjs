@@ -85,7 +85,11 @@ test('工具清单是作者自己的那套，带 JSON schema', async () => {
   const { tools } = await getJson('/api/tools');
   const names = tools.map((t) => t.name).sort();
   assert.deepEqual(names, [
-    'activate_scene', 'edit_floor_plan', 'get_floor_plan', 'get_home',
+    'activate_scene',
+    /* 设计工具（@floorplan/agent-core）：体检 / 布置 / 修复 / 风格 / 方案 / 报价 / 提示词 */
+    'design_autolayout', 'design_fix', 'design_inspect', 'design_quote',
+    'design_schemes', 'design_shot_prompt', 'design_style', 'design_styles',
+    'edit_floor_plan', 'get_floor_plan', 'get_home',
     'render_home', 'replace_floor_plan', 'set_air_conditioners', 'set_lights', 'undo_floor_plan_edit',
   ]);
   for (const t of tools) {
@@ -144,7 +148,7 @@ test('MCP：initialize / tools/list / tools/call', async () => {
   assert.ok(init.result.instructions.length > 20, 'initialize 应当带回给 AI 的说明');
 
   const list = await mcp('tools/list', {}, 2);
-  assert.equal(list.result.tools.length, 9);
+  assert.equal(list.result.tools.length, 17);   // 9 个设备工具 + 8 个设计工具
   assert.ok(list.result.tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'));
 
   const call = await mcp('tools/call', {
@@ -179,7 +183,7 @@ test('MCP：initialize 会给出会话 id，后续请求带着它也行', async 
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
   });
   assert.equal(list.status, 200);
-  assert.equal((await list.json()).result.tools.length, 9);
+  assert.equal((await list.json()).result.tools.length, 17);   // 9 个设备工具 + 8 个设计工具
 
   // 通知没有 id，回 202
   const note = await fetch(`${base}/mcp`, {
@@ -264,4 +268,50 @@ test('户型文件坏了就好好地报错，不要吐堆栈', async () => {
     assert.ok(!/at .*\.mjs:\d+/.test(e.message), `不该把堆栈抛出来：${e.message}`);
     return true;
   });
+});
+
+/* ---------- 设计工具（@floorplan/agent-core） ----------
+ * 放在最后：这几件会改户型，放在前面会把别的用例的预期打乱。
+ * 上一个用例把服务停掉、户型文件写坏了 —— 这里复原再来。 */
+
+test('设计工具：体检能读当前这套户型', async () => {
+  /* 上一个用例已经把服务停了 —— 这里只在上一个还活着时才等它退出，
+     否则等一个已经退出的进程再发一次 'exit'，永远等不到。 */
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill();
+    await new Promise((r) => child.on('exit', r));
+  }
+  copyFileSync(DEMO_PLAN, planFile);
+  base = await startServer();
+
+  const { json } = await postJson('/mcp', {
+    jsonrpc: '2.0', id: 90, method: 'tools/call',
+    params: { name: 'design_inspect', arguments: {} },
+  });
+  assert.equal(json.result.isError, false);
+  assert.match(json.result.content[0].text, /户型体检/);
+  assert.ok(json.result.structuredContent.report.score >= 0);
+});
+
+test('设计工具：自动布置改的是户型文件，设备层不动', async () => {
+  const before = await getJson('/plan.json');
+  const { json } = await postJson('/api/design_autolayout', {});
+  assert.equal(json.isError, false);
+  assert.match(json.content[0].text, /自动布置完成/);
+
+  const after = await getJson('/plan.json');
+  assert.notEqual(after.furniture.length, before.furniture.length, '布置应该换了家具');
+  assert.equal(after.lights.length, before.lights.length, '灯不该被动');
+  assert.equal(after.acs.length, before.acs.length, '空调不该被动');
+  assert.equal(after.rooms.length, before.rooms.length, '房间不该被动');
+});
+
+test('设计工具：换风格只改颜色与地面，房间与设备不动', async () => {
+  const before = await getJson('/plan.json');
+  const { json } = await postJson('/api/design_style', { styleId: 'nordic' });
+  assert.equal(json.isError, false);
+  const after = await getJson('/plan.json');
+  assert.equal(after.rooms.length, before.rooms.length);
+  assert.equal(after.lights.length, before.lights.length);
+  assert.equal(after.furniture.length, before.furniture.length);
 });

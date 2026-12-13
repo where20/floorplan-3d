@@ -119,6 +119,23 @@ const { normalize } = await import(pathToFileURL(path.join(APP, 'src', 'config.j
 const { createStore } = await import(pathToFileURL(path.join(APP, 'src', 'store.js')));
 const { createAgent } = await import(pathToFileURL(path.join(APP, 'src', 'agent', 'tools.js')));
 
+/* 设计工具层（@floorplan/agent-core）：把 design-domain 的规则包成工具，
+ * 能直接作用于当前这套户型。设备工具归看板，设计工具归这里，两边并成一份工具清单。 */
+const { DESIGN_TOOLS, runDesignTool } = await import('@floorplan/agent-core');
+
+const DESIGN_TOOL_NAMES = new Set(DESIGN_TOOLS.map(t => t.name));
+
+/* MCP 握手时给 AI 的补充说明：设计工具这一族怎么用 */
+const DESIGN_INSTRUCTIONS = [
+  '',
+  'There are also design tools (design_*). They work on the floor plan itself, not on the devices:',
+  'design_inspect checks the layout (overlaps, blocked doors, blocked windows, tight circulation) and scores it;',
+  'design_autolayout furnishes the home from scratch by room type; design_fix moves the pieces that clash;',
+  'design_style repaints everything in one style; design_schemes gives three different takes (storage / circulation / daylight);',
+  'design_quote lists areas, materials and cost; design_shot_prompt writes the prompt for turning a 3D view into a realistic photo.',
+  'The ones that change the plan (design_autolayout, design_fix, design_style, design_schemes with apply) rewrite the plan the page shows.',
+].join('\n');
+
 const STATE_KEY = 'house-control:state:v1';   // store.js 用的 localStorage 键
 
 /* ---------- 户型文件 ---------- */
@@ -229,10 +246,66 @@ const stateTimer = setInterval(() => {
 }, 2000);
 stateTimer.unref?.();
 
+/* ---------- 工具清单（设备工具 + 设计工具） ---------- */
+
+/** 设计工具里的「改动户型」那几件，受 --no-edit 权限约束 */
+function designTools(permissions = PERMISSIONS) {
+  return DESIGN_TOOLS
+    .filter((t) => t.group === 'read' || permissions?.edit !== false)
+    .map(({ name, title, description, inputSchema, annotations }) => ({
+      name, title, description, inputSchema, annotations,
+    }));
+}
+
+async function listTools(permissions = PERMISSIONS) {
+  const { tools } = await home.agent.handle({ op: 'tools', permissions });
+  return [...tools, ...designTools(permissions)];
+}
+
 /* ---------- 调用工具 ---------- */
+
+/** 设计工具：作用于当前这套户型；改了户型就写回文件并推给页面 */
+async function callDesignTool(name, argsObj) {
+  try {
+    const out = await runDesignTool(name, argsObj || {}, { home: home.raw });
+    if (out.home) {
+      previousPlan = home.raw;
+      await writePlanFile(args.plan, out.home);
+      home = buildHome(out.home);              // 之后的调用看到新户型
+      broadcast({ type: 'plan', plan: out.home });
+      console.log('  · 户型已写入', args.plan);
+    }
+    const result = {
+      content: [{ type: 'text', text: out.text }],
+      isError: false,
+      summary: `设计工具 ${name}`,
+    };
+    if (out.data) result.structuredContent = out.data;
+    return result;
+  } catch (error) {
+    console.error(error);
+    return {
+      content: [{ type: 'text', text: `Error: ${error.message}` }],
+      isError: true,
+      summary: `设计工具 ${name} 失败`,
+    };
+  }
+}
 
 async function callTool(tool, argsObj, client) {
   const base = BASE;
+  if (DESIGN_TOOL_NAMES.has(tool)) {
+    if (PERMISSIONS.edit === false) {
+      const t = DESIGN_TOOLS.find(x => x.name === tool);
+      if (t && t.group === 'edit') {
+        return {
+          content: [{ type: 'text', text: 'Error: 房主没有允许通过这个链接改户型。' }],
+          isError: true,
+        };
+      }
+    }
+    return callDesignTool(tool, argsObj);
+  }
   const result = await home.agent.handle({
     op: 'call', tool, arguments: argsObj || {}, permissions: PERMISSIONS, base, client: client || null,
   });
@@ -335,13 +408,13 @@ async function mcpDispatch(body) {
         protocolVersion: version,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'house3d', version: '1.0.0', title: 'House 3D' },
-        instructions: (await home.agent.handle({ op: 'instructions', permissions: PERMISSIONS })).text,
+        instructions: (await home.agent.handle({ op: 'instructions', permissions: PERMISSIONS })).text + DESIGN_INSTRUCTIONS,
       });
     }
     case 'ping':
       return reply({});
     case 'tools/list': {
-      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
+      const tools = await listTools();
       return reply({ tools: tools.map(toMcpTool) });
     }
     case 'tools/call': {
@@ -410,8 +483,7 @@ const server = http.createServer(async (req, res) => {
 
     /* --- HTTP 工具接口 --- */
     if (p === '/api/tools' && req.method === 'GET') {
-      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
-      return sendJson(res, 200, { tools });
+      return sendJson(res, 200, { tools: await listTools() });
     }
     if (p.startsWith('/api/') && req.method === 'POST') {
       const tool = p.slice('/api/'.length);
@@ -446,14 +518,24 @@ const server = http.createServer(async (req, res) => {
     /* --- 说明文档 --- */
     if (p === '/guide' || p === '/guide.md') {
       const { text } = await home.agent.handle({ op: 'guide', base, permissions: PERMISSIONS });
-      return sendText(res, 200, text, 'text/markdown; charset=utf-8');
+      const design = designTools();
+      const section = [
+        '', '## 设计工具（改户型）', '',
+        '这一族工具动的是户型本身 —— 房间、墙、门窗与家具的布置，不是设备。',
+        '体检、布置、修复、换风格、三套方案、清单报价、机位提示词。',
+        '',
+        ...design.map(t => `- \`${t.name}\` —— ${t.description}`),
+        '',
+        `全部工具：${(await listTools()).map(t => t.name).join(', ')}。`,
+      ].join('\n');
+      return sendText(res, 200, text + section, 'text/markdown; charset=utf-8');
     }
     if (p === '/instructions') {
       const { text } = await home.agent.handle({ op: 'instructions', permissions: PERMISSIONS });
       return sendText(res, 200, text);
     }
     if (p === '/openapi.json') {
-      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
+      const tools = await listTools();
       const paths = {};
       for (const t of tools) {
         paths[`/api/${t.name}`] = { post: { summary: t.title, description: t.description, requestBody: { required: true, content: { 'application/json': { schema: t.inputSchema } } }, responses: { 200: { description: t.description } } } };

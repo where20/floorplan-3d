@@ -25,6 +25,7 @@ import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from '@floorplan/view
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
+import { fetchLiveHome, importLiveHome, deviceLine } from './live-home.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
@@ -1292,6 +1293,34 @@ $('#fileIn').onchange = e => {
   e.target.value = '';
 };
 $('#reset').onclick = () => { if (confirm(tr('恢复为默认设计方案？（可撤销）', 'Reset to the default design? (undoable)'))){ replace(plan.defaultState()); ui.sel = null; renderAll(); } };
+
+/* 导入真实家庭：把家庭看板那个家（房间 / 门窗 / 家具 / 设备状态）拉进工作台。
+ * 换算在服务端做（plan-bridge），这里只负责注册户型并切过去。 */
+$('#importLiveHome').onclick = async () => {
+  const btn = $('#importLiveHome');
+  btn.disabled = true;
+  try {
+    const payload = await fetchLiveHome();
+    const { id, summary } = importLiveHome(payload, {
+      upsertPlan,
+      switchPlan,
+      replace,
+      isTaken: (x) => listPlans().some(p => p.id === x),
+    });
+    ui.sel = null; renderAll(); syncPlanPicker();
+    const devices = deviceLine(payload.devices);
+    toast(tr(
+      `已导入真实家庭「${payload.summary?.name || ''}」：${summary?.rooms ?? 0} 房 · ${summary?.furniture ?? 0} 件家具`
+        + (devices ? ` · ${devices}` : ''),
+      `Imported the real home: ${summary?.rooms ?? 0} rooms, ${summary?.furniture ?? 0} pieces`
+        + (devices ? ` · ${devices}` : ''),
+    ));
+  } catch (error) {
+    toast(tr(`读不到真实家庭：${error.message}`, `Cannot read the real home: ${error.message}`));
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 /* 户型选择器（「文件 ▾ → 切换户型」）
  * 列表来自 core/plan-registry 的 listPlans()，即内置 + 服务端 JSON + 运行时注册的全部户型。

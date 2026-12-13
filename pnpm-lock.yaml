@@ -10,6 +10,9 @@ importers:
 
   apps/agent-server:
     dependencies:
+      '@floorplan/agent-core':
+        specifier: workspace:*
+        version: link:../../packages/agent-core
       '@floorplan/view3d-kit':
         specifier: workspace:*
         version: link:../../packages/view3d-kit
@@ -38,6 +41,9 @@ importers:
       '@floorplan/design-domain':
         specifier: workspace:*
         version: link:../../packages/design-domain
+      '@floorplan/plan-bridge':
+        specifier: workspace:*
+        version: link:../../packages/plan-bridge
       '@floorplan/view3d-kit':
         specifier: workspace:*
         version: link:../../packages/view3d-kit

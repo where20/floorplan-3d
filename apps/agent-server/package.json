@@ -5,6 +5,7 @@
   "type": "module",
   "description": "House 3D 的 AI 接入层：MCP + HTTP + 动作链接，服务看板与设计工作台",
   "dependencies": {
+    "@floorplan/agent-core": "workspace:*",
     "@floorplan/view3d-kit": "workspace:*"
   },
   "scripts": {

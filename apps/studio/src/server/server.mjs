@@ -7,6 +7,7 @@ import { ProjectStore } from './project-store.mjs';
 import { loadPlansFromDir, listPlans, getPlan } from './plan-store.mjs';
 import { readVisionConfig, publicVisionStatus, requestVision } from './vision.mjs';
 import { readImageConfig, publicImageStatus, requestImage } from './imagegen.mjs';
+import { readLiveHome, liveHomePath } from './live-home.mjs';
 import {
   challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
@@ -82,6 +83,16 @@ async function handleApi(request, response, url, store) {
   }
   if (url.pathname === '/api/library' && method === 'GET') {
     return sendJson(response, 200, { mats: MATS, library: LIB, nolabel: NOLABEL });
+  }
+
+  /* ---- 真实家庭：家庭看板那个家（户型 + 设备状态），转成设计层给工作台用 ----
+   * 走 plan-bridge 转换，与看板、工作台、Agent 共用同一份换算。 */
+  if (url.pathname === '/api/live-home' && method === 'GET') {
+    const result = await readLiveHome();
+    return sendJson(response, result.ok ? 200 : 404, result);
+  }
+  if (url.pathname === '/api/live-home/path' && method === 'GET') {
+    return sendJson(response, 200, { path: liveHomePath() });
   }
 
   /* ---- 可选 AI 精修（默认关闭，密钥只在服务端） ------------------------

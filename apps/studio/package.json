@@ -6,6 +6,7 @@
   "description": "Full-stack 2D/3D interior design studio",
   "dependencies": {
     "@floorplan/design-domain": "workspace:*",
+    "@floorplan/plan-bridge": "workspace:*",
     "@floorplan/view3d-kit": "workspace:*"
   },
   "scripts": {
@@ -13,7 +14,7 @@
     "start": "node src/server/server.mjs",
     "start:env": "node --env-file=.env src/server/server.mjs",
     "test": "node --test",
-    "check": "node --check src/server/server.mjs && node --check src/server/vision.mjs && node --check src/server/imagegen.mjs && node --check src/server/plan-store.mjs && node --check src/server/project-store.mjs && node --check src/client/app-shell.js && node --check src/client/play-panel.js && node --check src/client/scheme-panel.js && node --check src/client/schedule-panel.js && node --check src/client/share-card.js && node --check src/client/ai-compare.js && node --check src/client/photo-plan.js && node --check src/client/editor.mjs && node --check src/client/structure-panel.js && node --check src/client/core/home-navigation.mjs && node --check src/client/home-life.js && node --check src/client/view3d/home-avatar.mjs && node --check src/client/view3d/parts-kit-reg.mjs && node --check src/client/scene3d.js && node --check src/client/core/i18n.mjs && node --check src/client/core/store.mjs && node --check src/client/core/view.mjs && node --check src/client/core/plugin.mjs && node --check src/client/core/plan-registry.mjs && node --check src/client/render/defs.mjs && node --check src/client/render/furniture-svg.mjs && node --check src/client/render/color.mjs && node --check test/desk-monitor.test.mjs"
+    "check": "node --check src/server/server.mjs && node --check src/server/vision.mjs && node --check src/server/imagegen.mjs && node --check src/server/plan-store.mjs && node --check src/server/project-store.mjs && node --check src/server/live-home.mjs && node --check src/client/app-shell.js && node --check src/client/play-panel.js && node --check src/client/scheme-panel.js && node --check src/client/schedule-panel.js && node --check src/client/share-card.js && node --check src/client/ai-compare.js && node --check src/client/photo-plan.js && node --check src/client/editor.mjs && node --check src/client/structure-panel.js && node --check src/client/core/home-navigation.mjs && node --check src/client/home-life.js && node --check src/client/live-home.mjs && node --check src/client/view3d/home-avatar.mjs && node --check src/client/view3d/parts-kit-reg.mjs && node --check src/client/scene3d.js && node --check src/client/core/i18n.mjs && node --check src/client/core/store.mjs && node --check src/client/core/view.mjs && node --check src/client/core/plugin.mjs && node --check src/client/core/plan-registry.mjs && node --check src/client/render/defs.mjs && node --check src/client/render/furniture-svg.mjs && node --check src/client/render/color.mjs && node --check test/desk-monitor.test.mjs"
   },
   "engines": {
     "node": ">=20"
