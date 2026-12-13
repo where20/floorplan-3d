@@ -97,6 +97,34 @@ pnpm start
 
 > Three.js（r160）已随仓库放在 `packages/view3d-kit/vendor/three/`，由服务端直接提供，**打开 3D 不需要联网**；此前走 jsDelivr CDN 时实测首包要 16s。
 
+## 三个应用 · 一个家
+
+这个仓库里现在有三个应用，共享同一套领域层与建模层：
+
+| 应用 | 是什么 | 跑起来 |
+|---|---|---|
+| `apps/studio` | 设计工作台：在 2D 平面图上摆家具、拆改墙体，一键切 3D | `pnpm start` → http://127.0.0.1:3000 |
+| `apps/dashboard` | 家庭看板：这个家现在什么样 —— 真实的灯、空调、场景与 3D 舞台 | `pnpm --filter @floorplan/dashboard build:demo`，再 `pnpm start:agent` |
+| `apps/agent-server` | AI 接入层：MCP / HTTP / 动作链接，让任何 AI 读写这个家 | `pnpm start:agent` → http://127.0.0.1:7419 |
+
+它们靠三个共享包连成一体：
+
+- `packages/view3d-kit` —— 一份 three.js、一套 45 品类的家具模型：看板和工作台画的是同一批家具
+- `packages/plan-bridge` —— 实时家庭模型（米）↔ 设计层户型（毫米）的双向桥，来回一趟一模一样
+- `packages/agent-core` —— 把体检 / 布置 / 修复 / 风格 / 方案 / 报价 / 提示词包成 AI 能调用的工具
+
+三条打通的链路：
+
+1. **AI → 家**：MCP 里调 `design_autolayout`，户型文件被改写、打开着的看板页面通过 SSE 立刻更新，`undo_floor_plan_edit` 还能撤回去
+2. **家 → 工作台**：`GET /api/live-home` 读看板那个家（连同灯与空调的当前状态），工作台「更多 ▾ → 导入真实家庭」直接打开它
+3. **工作台 → 家**：看板用共享建模层渲染，所以工作台里改出来的方案写回去，样子一模一样
+
+```bash
+pnpm --filter @floorplan/dashboard build:demo   # 构建看板演示站
+pnpm start:agent                               # 起 AI 接入层（默认 7419）
+curl http://127.0.0.1:7419/api/tools           # 17 个工具：9 个设备 + 8 个设计
+```
+
 ## 可选：开启 AI 精修（不配也能用）
 
 离线自动识图是默认主路径，**不配任何密钥就能完整体验**。AI 精修只是让视觉模型再认一次房间名与尺寸，默认关闭 —— 需要自己配置：
@@ -147,6 +175,8 @@ Docker 用 `-e`、systemd 用 `Environment=`、WorkBuddy Sites 在发布设置�
 - 3D 建模两层：`packages/view3d-kit/src/kit.mjs`（几何与材质构件）+ `src/parts.mjs`（把零件程序 spec 变成 Object3D）；
   `src/parts-spec.mjs`（校验/展开/指纹）与 `src/mesh-export.mjs`（OBJ / STL 序列化）都是纯函数，可在 Node 单测
 - 户型桥：`packages/plan-bridge` 把实时家庭模型（米、房间是矩形）翻译成设计层户型（毫米、房间是多边形），反方向也能回写；设备层（灯 / 空调 / 场景）原样不动
+- 设计工具层：`packages/agent-core` 把 `design-domain` 的规则包成 AI 工具（`design_inspect` / `design_autolayout` / `design_fix` / `design_style` / `design_schemes` / `design_quote` / `design_shot_prompt`），能直接作用于真实户型
+- AI 接入层：`apps/agent-server` 把看板的设备工具与设计工具并成一份 MCP / HTTP 工具清单（17 个），改动会写回户型文件并推给打开着的页面
 - 数据层：带 schema 版本、串行写队列和原子替换的 JSON 项目仓库
 - 离线兜底：编辑状态仍会保存在 `localStorage`
 

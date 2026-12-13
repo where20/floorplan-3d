@@ -25,6 +25,8 @@ const EXPR = arg('expr', '');
 const SHOT = arg('shot', null);
 const WAIT = Number(arg('wait', 2500));
 const PORT = Number(arg('port', 9345));
+/** --strict：警告也算失败（看板「跳过没认识的家具类型」就靠这个抓住） */
+const STRICT = has('strict');
 
 const BROWSERS = [
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -131,7 +133,7 @@ try {
   console.log(`控制台警告 ${warns.length} 条`);
   for (const w of warns) console.log('  -', w);
   ws.close();
-  process.exit(errors.length ? 1 : 0);
+  process.exit(errors.length || (STRICT && warns.length) ? 1 : 0);
 } catch (e) {
   console.error('页面检查异常:', e.message);
   process.exit(2);

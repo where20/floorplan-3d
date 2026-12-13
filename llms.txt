@@ -1,11 +1,22 @@
 # Floorplan Studio（全屋平面图工坊）
 
-> 2D 平面布置 + Three.js 3D 场景的全栈户型装修工作台。原生 Node HTTP，零前端框架。
+> 2D 平面布置 + Three.js 3D 场景的全栈户型装修工作台，外加一个家庭看板与 AI 接入层。原生 Node HTTP，零前端框架。
 > 这份文件给读代码的模型：按顺序读，够你直接动手改。
 
 ## 一句话架构
 
-`apps/studio`（可运行应用）+ `packages/design-domain`（纯规则包）。
+三个应用 + 四个共享包，共用一套领域层与建模层：
+
+```
+apps/studio       设计工作台（2D + 3D）
+apps/dashboard    家庭看板（真实灯 / 空调 / 场景的 3D 家）
+apps/agent-server AI 接入层（MCP + HTTP + 动作链接）
+packages/design-domain  纯规则层（玩法 / 清单 / 方案 / 识图 / 提示词）
+packages/view3d-kit      共享 3D 建模层（一份 three.js + 45 品类家具模型）
+packages/plan-bridge     户型双向桥（实时家庭模型 米 ↔ 设计层 毫米）
+packages/agent-core      设计规则工具层（把规则包成 AI 能调用的工具）
+```
+
 编辑器对外只有两个稳定全局：`window.FloorplanCore`（数据 + API）与 `window.View3D`（3D）。
 
 ## 想做什么 → 读哪里
@@ -13,7 +24,7 @@
 | 目标 | 文件 |
 |---|---|
 | 加家具（声明式，推荐） | `docs/model-dsl.md` → 写一份 `parts` spec，`registerFurnitureType({ parts })` |
-| 加家具（要动态几何 / 贴图） | `apps/studio/src/client/view3d/kit.mjs` + `registerFurnitureType({ build3d })` |
+| 加家具（要动态几何 / 贴图） | `packages/view3d-kit/src/kit.mjs` + `registerFurnitureType({ build3d })` |
 | 加户型 | `packages/design-domain/src/plan/*.mjs` 或 `apps/studio/data/plans/*.json` |
 | 改体检 / 风格 / 自动布置 | `packages/design-domain/src/play.mjs`（**唯一规则来源**） |
 | 改三套方案（收纳/动线/采光） | `packages/design-domain/src/schemes.mjs`（只调 `autoLayout` 的 templates/areaCap） |
@@ -21,14 +32,20 @@
 | 改分享卡（评分+面积+风格） | `packages/design-domain/src/share.mjs`（数据）+ `apps/studio/src/client/share-card.js`（画图） |
 | 改机位提示词（写实效果图） | `packages/design-domain/src/ai-shot.mjs`；相机侧在 `scene3d.js` 的 `shotInfo/capture` |
 | 改一键生图（效果图代理） | `apps/studio/src/server/imagegen.mjs`（凭据隔离 + 三家协议差异）+ `ai-compare.js` 的 `generate` |
-| 加参数化家具（按尺寸变形） | `apps/studio/src/client/core/parts-param.mjs`（表达式 + 白名单函数）+ `view3d/parts-kit.mjs`（34 份 spec + 工厂）+ `view3d/parts-kit-reg.mjs`（**唯一注册路径**） |
+| 加参数化家具（按尺寸变形） | `packages/view3d-kit/src/parts-param.mjs`（表达式 + 白名单函数）+ `view3d-kit/src/parts-kit.mjs`（34 份 spec + 工厂）+ `apps/studio/src/client/view3d/parts-kit-reg.mjs`（**唯一注册路径**） |
 | 改图片识图 | `packages/design-domain/src/photo-vision.mjs`（纯前端信号处理，不联网） |
 | 改房间几何（图 → 户型） | `packages/design-domain/src/photo-plan.mjs` |
 | 改 2D 渲染 | `apps/studio/src/client/editor.mjs` + `render/*.mjs` |
 | 改 3D 场景 / 相机 / 漫游 | `apps/studio/src/client/scene3d.js` |
 | 加可交互电器 / 改开关效果 | `apps/studio/src/client/render/devices.mjs`（表）+ `scene3d.js` 的 `paintDevice()` |
-| 导出模型（GLB/OBJ/STL） | `apps/studio/src/client/core/mesh-export.mjs`（纯序列化）+ `scene3d.js` 的 `modelFile()` |
+| 导出模型（GLB/OBJ/STL） | `packages/view3d-kit/src/mesh-export.mjs`（纯序列化）+ `scene3d.js` 的 `modelFile()` |
 | 加 REST 接口 | `apps/studio/src/server/server.mjs` |
+| 改看板（真实设备 / 3D 舞台） | `apps/dashboard/src/three/*` + `src/config.js`（实时家庭模型的 schema） |
+| 改家具类型对照 / 占地表 | `packages/plan-bridge/src/aliases.mjs` + `src/footprint.mjs`（**两边唯一的对照表**） |
+| 改户型换算（米 ↔ mm） | `packages/plan-bridge/src/live-to-design.mjs` / `design-to-live.mjs` |
+| 改 AI 能调的设计工具 | `packages/agent-core/src/tools.mjs`（规则本身仍在 design-domain） |
+| 改 AI 接入层（MCP / HTTP） | `apps/agent-server/server.mjs`（设备工具归看板，设计工具归 agent-core） |
+| 工作台读真实家庭 | `apps/studio/src/server/live-home.mjs`（服务端换算）+ `src/client/live-home.mjs`（浏览器侧导入） |
 
 ## 稳定边界（不要打破）
 
@@ -54,13 +71,24 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
 - 平面：mm，`cx/cy` 是家具中心，`rot` 是顺时针角度
 - 3D：米（`M(v) = v / 1000`），家具原点在中心底面，背面朝 -z
 - 3D 世界把户型中心放在原点（`OX=6000, OY=5300`），层高 2.8 m
+- 实时家庭模型（看板那一侧）：米，房间是矩形 `rect:[x,y,w,d]`，家具是 `{type,pos,rot,width|size}`
+- **旋转方向相反**：工作台 `rotation.y = -rot`，看板 `rotation.y = +rot`，桥转换时必须取反，否则家具左右翻转
+
+## 三条融合链路的接缝
+
+1. **家具类型对照**：`packages/plan-bridge/src/aliases.mjs` 是唯一的对照表（45 个品类，双射）。
+   漏登记一种，写回时那件家具会被丢掉 —— 所以 `plan-bridge/test/aliases.test.mjs` 断言
+   「设计目录里的每个品类在实时侧都有对应物」。
+2. **占地**：`packages/plan-bridge/src/footprint.mjs` 是唯一的占地表（米）。
+   标称宽度与画出来的占地互相还原（床架有 10 cm 余量）。
+3. **设备层**：灯 / 空调 / 场景是真实世界的状态，设计不碰它们，写回时原样带回。
 
 ## 必读的坑
 
 1. `setView` 必须 try/catch 回滚 `viewMode` / `switching`，否则无 WebGL 的设备永久卡死。
 2. `switching` 期间的 2D/3D 点击要存进 `pendingView` 并在 settle 后补上，否则被静默吞掉。
 3. 改了 `packages/design-domain` 必须重启服务（Node ESM 缓存），否则 `/api/*` 与浏览器用到两套规则。
-4. `three` 是仓库内 vendor 副本（`apps/studio/vendor/three/`），**新增 addon import 必须把文件一起拷进来**，
+4. `three` 是仓库内 vendor 副本（`packages/view3d-kit/vendor/three/`），**新增 addon import 必须把文件一起拷进来**，
    否则浏览器 404、整块模块挂掉。
 5. 体积：`three.module.js` 走 CDN 实测首屏 16 s，所以必须本地分发。
 6. 不要 `Group.clone(true)` 导出场景：门的 pivot 挂在 `userData` 上会形成循环引用。
@@ -105,14 +133,25 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
 30. 条件变量必须真的控制 `repeat.count`：声明了 `basins: '$w>1100 ? 2 : 1'`
     却把零件写成 `basin / basin2` 两条固定的 = 变量形同虚设，单盆柜会多出一个盆 + 一根龙头。
     `test/parts-count.test.mjs` 在 36 档尺寸网格上扫这件事。
+31. 改了 `packages/design-domain` / `packages/plan-bridge` / `packages/view3d-kit`
+    要重启服务端**并重建看板**：Node 的 ESM 缓存与 vite 的打包产物都可能留着旧副本，
+    于是「接口是新规则、页面是旧规则」，两边对不上还找不到原因。
+32. **看板里不要再写一份家具模型或类型对照表**：模型在
+    `packages/view3d-kit/src/furniture.mjs`，对照表在 `packages/plan-bridge/src/aliases.mjs`。
+    两边各写一份的结果是「同一个家长得不一样」。
+33. 看板上「跳过没认识的家具类型」是 `console.warn` 不是 error —— 浏览器验收要看警告：
+    `tools/page_check.mjs` 现在会一并打印警告（`--strict` 可让它也算失败）。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # http://127.0.0.1:3000
-pnpm test           # 292 条，纯函数为主，Node 直跑
+pnpm test           # 458 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
+
+pnpm --filter @floorplan/dashboard build:demo   # 构建看板演示站
+pnpm start:agent                               # AI 接入层 http://127.0.0.1:7419
 ```
 
 ## 相关文档

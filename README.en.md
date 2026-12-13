@@ -94,7 +94,35 @@ pnpm start
 
 Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm test` for tests. Opening `apps/studio/index.html` directly still provides the core editor and offline challenge fallback, while the project library requires the server.
 
-> Three.js (r160) ships in `apps/studio/vendor/three/` and is served by the app itself, so **opening 3D needs no network** — the old jsDelivr CDN path took up to 16 s for the first byte of 1.27 MB.
+> Three.js (r160) ships in `packages/view3d-kit/vendor/three/` and is served by the app itself, so **opening 3D needs no network** — the old jsDelivr CDN path took up to 16 s for the first byte of 1.27 MB.
+
+## Three apps, one home
+
+The repository now holds three applications that share one domain layer and one modelling layer:
+
+| App | What it is | Run it |
+|---|---|---|
+| `apps/studio` | the design workbench: furniture on a 2D plan, walls moved, one click to 3D | `pnpm start` → http://127.0.0.1:3000 |
+| `apps/dashboard` | the family dashboard: the home as it is — real lights, air conditioners, scenes, 3D stage | `pnpm --filter @floorplan/dashboard build:demo`, then `pnpm start:agent` |
+| `apps/agent-server` | the AI access layer: MCP / HTTP / action links, so any agent can read and change the home | `pnpm start:agent` → http://127.0.0.1:7419 |
+
+Three shared packages hold them together:
+
+- `packages/view3d-kit` — one copy of three.js and one set of 45 furniture models: the dashboard and the workbench draw the same pieces
+- `packages/plan-bridge` — the two-way bridge between the live home (metres) and the design plan (millimetres); a round trip comes back identical
+- `packages/agent-core` — the design rules packaged as tools an agent can call
+
+Three flows connect the apps:
+
+1. **Agent → home**: `design_autolayout` over MCP rewrites the plan file, an open dashboard page updates over SSE, and `undo_floor_plan_edit` puts it back
+2. **Home → workbench**: `GET /api/live-home` reads the dashboard's home (with the live state of its lights and air conditioners); "More ▾ → Import the real home" opens it
+3. **Workbench → home**: the dashboard renders with the shared modelling layer, so a layout made in the workbench and written back looks the same there
+
+```bash
+pnpm --filter @floorplan/dashboard build:demo   # build the dashboard demo site
+pnpm start:agent                               # start the AI access layer (7419 by default)
+curl http://127.0.0.1:7419/api/tools           # 17 tools: 9 device + 8 design
+```
 
 ## Optional: enabling AI refinement (works fine without it)
 
@@ -142,6 +170,9 @@ Switching to another OpenAI-compatible vision service only needs `FLOORPLAN_VLM_
 - Play rules: `packages/design-domain/src/play.mjs` (check / styles / layout / fix), `src/photo-plan.mjs` (photo spec → plan geometry) and `src/photo-vision.mjs` (offline auto-detection), pure functions shared by the editor, `/api/play`, and the Skill CLI
 - Server: dependency-free Node.js HTTP API; `src/server/vision.mjs` is a pluggable vision-model proxy (MiniMax preset, auto-enabled with local credentials / off on deployments)
 - New REST endpoints: `GET /api/vision/status` (public status, no secrets) and `POST /api/vision` (server forwards the image and parses a spec)
+- Floor-plan bridge: `packages/plan-bridge` translates the live home (metres, rectangular rooms) into a design plan (millimetres, polygon rooms) and back; the device layer (lights / air conditioners / scenes) is carried across untouched
+- Design tool layer: `packages/agent-core` packages the `design-domain` rules as AI tools (`design_inspect` / `design_autolayout` / `design_fix` / `design_style` / `design_schemes` / `design_quote` / `design_shot_prompt`) that work on a real home
+- AI access layer: `apps/agent-server` merges the dashboard's device tools and the design tools into one MCP / HTTP tool list (17 tools); a change writes the plan file and pushes it to the open page
 - Data: versioned JSON project store with serialized and atomic writes
 - Offline fallback: editor state continues to persist in `localStorage`
 

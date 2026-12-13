@@ -39,7 +39,17 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               241 tests
+  test/*.test.mjs               253 tests
+apps/dashboard/                 @floorplan/dashboard — the family dashboard (was House 3D for Home Assistant)
+  src/config.js                 live-home schema: rooms / openings / furniture / devices
+  src/three/                    the live 3D home: world / furniture / lights / cameras
+  src/agent/                    the dashboard's own AI tools + the floor-plan edit engine
+  src/editor/                   the 2D plan editor
+  public/plans/demo.json        the demo home: 6 rooms, 26 furniture, 34 lights
+  test/                         45 tests
+apps/agent-server/              @floorplan/agent-server — the AI access layer
+  server.mjs                    MCP + HTTP + action links + SSE, over both tool families
+  test/                         15 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
@@ -69,7 +79,12 @@ packages/plan-bridge/          @floorplan/plan-bridge — live home ↔ design p
   src/openings.mjs             door / window / opening conversion      (pure)
   src/live-to-design.mjs       live home → design plan + state         (pure)
   src/design-to-live.mjs       design plan + state → live home         (pure)
-  test/                        39 tests
+  test/                        42 tests
+packages/agent-core/           @floorplan/agent-core — design rules as AI tools
+  src/home.mjs                 live home / design plan → one shape     (pure)
+  src/tools.mjs                inspect / autolayout / fix / style / schemes / quote / prompt
+  src/summary.mjs              the same results, in plain language     (pure)
+  test/                        29 tests
 skills/floorplan-studio/       Agent Skill: SKILL.md + zero-dependency play.mjs CLI
 docs/model-dsl.md              furniture part-program (Parts DSL) reference
 llms.txt                       a model-readable index of this codebase
@@ -77,6 +92,48 @@ scripts/start-local-ai.mjs     dev-only launcher: local VLM credentials, never u
 ```
 
 Modules marked *(pure)* have no DOM dependency and are unit-tested directly in Node.
+
+## One home, three apps
+
+The repository grew out of two projects that now share one model of a home.
+
+| | what it is | what it owns |
+|---|---|---|
+| `apps/studio` | the design workbench | designing a floor plan: geometry, furniture, styles, cost |
+| `apps/dashboard` | the family dashboard (House 3D) | the home as it is: live devices, real state, the 3D stage |
+| `apps/agent-server` | the AI access layer | letting an agent read and change both, over MCP / HTTP |
+
+They used to disagree about the same home: the dashboard stored rooms as rectangles in
+metres with camelCase furniture types, the studio drew polygons in millimetres with
+lowercase types. Three shared packages now make that disagreement go away:
+
+- **`packages/view3d-kit`** — one three.js copy and one set of furniture models
+  (45 categories). The dashboard draws with the same models as the studio, so the same
+  sofa is the same sofa in both apps.
+- **`packages/plan-bridge`** — the conversion between the two schemas (metres ↔
+  millimetres, the furniture / flooring type tables, walls and openings, and the
+  rotation sign). Round-tripping a home through it is exact: rooms, walls, doors,
+  windows, slides and furniture all come back equal.
+- **`packages/agent-core`** — the design rules of `design-domain` packaged as tools an
+  agent can call (`design_inspect` / `design_autolayout` / `design_fix` /
+  `design_style` / `design_schemes` / `design_quote` / `design_shot_prompt`). They take
+  a live home, run the design rules on it, and hand the result back in the shape it
+  came in.
+
+The rotation sign is the one seam worth spelling out: both apps put the back of a
+piece of furniture towards −z, but the studio rotates by `−rot` and the dashboard by
+`+rot`. The bridge negates on the way across; without it every piece in the home would
+be mirrored.
+
+Three flows tie the apps together:
+
+1. **Agent → home.** `design_autolayout` over MCP rewrites the plan file; an open
+   dashboard page updates over SSE, and `undo_floor_plan_edit` puts it back.
+2. **Home → studio.** `GET /api/live-home` reads the dashboard's home (and the live
+   state of its lights and air conditioners) and converts it to the design layer;
+   "File ▾ → Import the real home" opens it in the workbench.
+3. **Studio → home.** The dashboard draws with the shared modelling layer, so a layout
+   produced in the studio and written back through the bridge renders identically.
 
 ## Integration boundaries
 
