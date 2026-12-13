@@ -1800,7 +1800,8 @@ export async function bootEditor(root) {
       const stairs = item.type === 'stairs';
       head(stairs ? 'Stairs' : item.type, stairs ? 'Up to the floor above' : 'Decoration only');
       nodes.push(section('Furniture',
-        bind('Type', choice(FURNITURE_TYPES), { ...prop(item, 'type'), event: 'change' }),
+        /* 类型下拉：值是数据里的 id，显示用中文名（i18n 查不到就回落到 id 本身） */
+        bind('Type', choice(FURNITURE_TYPES.map((x) => [x, t(x)])), { ...prop(item, 'type'), event: 'change' }),
         row(bind('X', number(), { ...at(item, 'pos', 0), parse: parseNum }), bind('Z', number(), { ...at(item, 'pos', 1), parse: parseNum })),
         row(bind('Rotation, °', number(15), { ...prop(item, 'rot', 0), parse: parseNum }),
           bind('Width, m', number(0.1), { ...optional(item, 'width'), parse: optNum })),

@@ -23,13 +23,15 @@ const PLATE_Y = { switch: 1.2, outlet: 0.3 };
 // house3d: furniture tops (metres, matching three/furniture.js) that small devices stand on.
 const SURFACE_TOP = {
   coffeeTable: 0.4, tv: 0.46, tvStand: 0.46, nightstand: 0.5, sideboard: 0.76, desk: 0.76, diningSet: 0.76,
-  dresser: 0.84, vanity: 0.86, kitchen: 0.9, island: 0.93, fridge: 1.92,
+  dresser: 0.84, vanity: 0.86, kitchen: 0.9, island: 0.93, fridge: 1.92, sideTable: 0.5, shoeCab: 0.9,
   bookshelf: (f) => f.height ?? 1.8, wardrobe: (f) => f.height ?? 2.1,
 };
 const SURFACE_SIZE = { coffeeTable: 0.58, tv: 0.4, tvStand: 0.4, nightstand: 0.4, sideboard: 0.42, desk: 0.65, diningSet: 1.0,
-  dresser: 0.45, vanity: 0.5, kitchen: 0.62, island: 0.86, fridge: 0.68, bookshelf: 0.32, wardrobe: 0.6 };
+  dresser: 0.45, vanity: 0.5, kitchen: 0.62, island: 0.86, fridge: 0.68, bookshelf: 0.32, wardrobe: 0.6,
+  sideTable: 0.5, shoeCab: 0.35 };
 const SURFACE_W = { nightstand: 0.46, fridge: 0.7, coffeeTable: 1.1, tv: 1.7, tvStand: 1.5, sideboard: 1.6, desk: 1.4,
-  diningSet: 1.8, dresser: 1.3, vanity: 1, kitchen: 3, island: 2, bookshelf: 1, wardrobe: 1.6 };
+  diningSet: 1.8, dresser: 1.3, vanity: 1, kitchen: 3, island: 2, bookshelf: 1, wardrobe: 1.6,
+  sideTable: 0.5, shoeCab: 1 };
 // Devices that rest on a surface, and how high their own "y" sits above it.
 export const RESTING = { presence: () => 0.025, soundbar: () => 0.035, tv: (l) => 0.03 + (l.length ?? 1.25) * 0.29, table: () => 0, appliance: () => 0, speaker: () => 0.1, floorFan: () => 0 };
 

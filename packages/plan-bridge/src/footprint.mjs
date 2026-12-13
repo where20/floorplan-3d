@@ -1,14 +1,15 @@
 /* 家具占地表（米）——实时家庭模型的唯一权威副本。
  *
- * 原件在 ha-house3d 的 web/src/three/furniture.js 里（footprint()），
- * 那份只服务于 2D 编辑器；搬进 monorepo 后两边共用这一张表，
- * 免得「编辑器里看到的占地」和「3D 里画出来的占地」对不上。
+ * 表里两份来源：
+ *   - 原本就在实时侧的那 21 件（沙发 / 床 / 冰箱…），尺寸沿用 ha-house3d 的；
+ *   - 后来从设计层补齐的那批（办公椅 / 水槽 / 淋浴房…），尺寸取设计层目录里的
+ *     标称尺寸（design-domain/plan/library.mjs），两边共用同一份尺寸口径。
  *
  * 字段：
  *   w / d   默认宽深（米）
  *   adjust  3D 模型在标称宽度之外额外加出的部分（床架 10 cm）
  *   fixed   占地与标称宽度无关（这类家具实时侧根本不读 width）
- *   sizeOnly 只有 size 有效、width 不参与计算（地毯）
+ *   sizeOnly 只有 size 有效、width 不参与计算（地毯、飘窗垫）
  *   depthFrom 深度从条目的另一个字段取（楼梯的进深写在 depth 上）
  */
 export const FOOTPRINTS = {
@@ -34,6 +35,32 @@ export const FOOTPRINTS = {
   wardrobe:   { w: 1.6,  d: 0.6 },
   bookshelf:  { w: 1,    d: 0.32 },
   stairs:     { w: 1,    d: 2.8, depthFrom: 'depth' },
+
+  /* --- 从设计层补齐的品类（共享建模层本来就能建） --- */
+  cornerSofa: { w: 2.8,  d: 1.7 },
+  beanBag:    { w: 0.8,  d: 0.8, fixed: true },
+  bayCushion: { w: 0.52, d: 1.8, sizeOnly: true },
+  sideTable:  { w: 0.5,  d: 0.5 },
+  roundTable: { w: 1,    d: 1 },
+  barStool:   { w: 0.42, d: 0.42, fixed: true },
+  shoeCab:    { w: 1,    d: 0.35 },
+  stove:      { w: 0.75, d: 0.45 },
+  kitchenSink:{ w: 0.8,  d: 0.45 },
+  dishwasher: { w: 0.6,  d: 0.6, fixed: true },
+  ovenColumn: { w: 0.6,  d: 0.6 },
+  crib:       { w: 1.25, d: 0.7 },
+  shower:     { w: 0.9,  d: 0.9, fixed: true },
+  washer:     { w: 0.6,  d: 0.6, fixed: true },
+  dryer:      { w: 0.6,  d: 0.6, fixed: true },
+  waterHeater:{ w: 0.8,  d: 0.45, fixed: true },
+  officeChair:{ w: 0.62, d: 0.62, fixed: true },
+  chair:      { w: 0.45, d: 0.48, fixed: true },
+  floorLamp:  { w: 0.45, d: 0.45, fixed: true },
+  piano:      { w: 1.5,  d: 0.6 },
+  treadmill:  { w: 0.8,  d: 1.8 },
+  airCon:     { w: 0.5,  d: 0.38, fixed: true },
+  acWall:     { w: 0.9,  d: 0.25, fixed: true },
+  airPurifier:{ w: 0.4,  d: 0.3, fixed: true },
 };
 
 export const DEFAULT_FOOTPRINT = { w: 0.6, d: 0.6 };

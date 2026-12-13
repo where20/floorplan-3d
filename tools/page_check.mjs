@@ -97,12 +97,17 @@ try {
   await sleep(WAIT);
 
   const errors = [];
+  const warns = [];
   for (const ev of events) {
     if (ev.method === 'Runtime.exceptionThrown') {
       const d = ev.params.exceptionDetails || {};
       errors.push(`未捕获异常: ${d.exception?.description || d.text || '未知'}`);
     } else if (ev.method === 'Runtime.consoleAPICalled' && ev.params.type === 'error') {
       errors.push(`console.error: ${(ev.params.args || []).map((a) => a.description || a.value).join(' ')}`);
+    } else if (ev.method === 'Runtime.consoleAPICalled' && ev.params.type === 'warning') {
+      /* 警告也要看：看板用 console.warn 报「跳过没认识的家具类型」，
+         这种话不是错误，但藏起来就等于把 bug 藏起来。 */
+      warns.push(`console.warn: ${(ev.params.args || []).map((a) => a.description || a.value).join(' ')}`);
     } else if (ev.method === 'Log.entryAdded' && ev.params.entry?.level === 'error') {
       errors.push(`日志错误: ${ev.params.entry.text} ${ev.params.entry.url || ''}`);
     }
@@ -123,6 +128,8 @@ try {
 
   console.log(`\n控制台错误 ${errors.length} 条`);
   for (const e of errors) console.log('  -', e);
+  console.log(`控制台警告 ${warns.length} 条`);
+  for (const w of warns) console.log('  -', w);
   ws.close();
   process.exit(errors.length ? 1 : 0);
 } catch (e) {

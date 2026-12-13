@@ -419,6 +419,14 @@ const ZH = {
   plant: '绿植', bed: '床', nightstand: '床头柜', dresser: '斗柜', wardrobe: '衣柜',
   desk: '书桌', bathtub: '浴缸', toilet: '马桶', vanity: '洗手台', kitchen: '厨房',
   sideboard: '餐边柜', diningSet: '餐桌椅', stairs: '楼梯',
+  // 设计层补齐的品类（共享建模层能建出来的那批）
+  tv: '电视', cornerSofa: '转角沙发', beanBag: '懒人沙发', bayCushion: '飘窗垫',
+  sideTable: '边几', roundTable: '圆桌', barStool: '吧椅', shoeCab: '鞋柜',
+  stove: '燃气灶', kitchenSink: '水槽', dishwasher: '洗碗机', ovenColumn: '蒸烤箱',
+  crib: '婴儿床', shower: '淋浴房', washer: '洗衣机', dryer: '烘干机',
+  waterHeater: '热水器', officeChair: '办公椅', chair: '椅子', floorLamp: '落地灯',
+  piano: '钢琴', treadmill: '跑步机', airCon: '柜机空调', acWall: '挂机空调',
+  airPurifier: '空气净化器',
   door: '门', open: '通道口', window: '窗',
 
   // 编辑器：设置项与说明
