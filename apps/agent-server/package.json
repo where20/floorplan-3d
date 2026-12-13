@@ -1,0 +1,14 @@
+{
+  "name": "@floorplan/agent-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "House 3D 的 AI 接入层：MCP + HTTP + 动作链接，服务看板与设计工作台",
+  "dependencies": {
+    "@floorplan/view3d-kit": "workspace:*"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}

@@ -1,0 +1,510 @@
+#!/usr/bin/env node
+/**
+ * House 3D — 独立版 AI 接入层服务
+ *
+ * 让 AI（Claude / ChatGPT / Cursor / 任何能发 HTTP 请求的脚本）在**没有 Home Assistant**
+ * 的情况下直接读改这个家的 3D 户型。
+ *
+ *   node apps/agent-server/server.mjs
+ *
+ * 它做三件事：
+ *   1. 把 demo 静态站（apps/dashboard/dist-demo）当本地站点发出来，浏览器打开就能看 3D 家；
+ *   2. 持有"户型"这个文件（默认 ~/.house3d/plan.json）——AI 的改动落在这里，页面读同一份；
+ *   3. 对外暴露 AI 接口：MCP（POST /mcp）、HTTP（POST /api/<tool>）、动作链接（/do/...）。
+ *
+ * 工具本身**复用看板自己的实现**：apps/dashboard/src/agent/tools.js 的 createAgent。
+ * 上游 House Control 的原生 Mac App 里还有另一半（AgentController.swift / AgentGateway.swift），
+ * 这里用 Node 补上，行为与它一致。
+ *
+ * 参数：
+ *   --port <n>        端口，默认 7419
+ *   --host <addr>     监听地址，默认 127.0.0.1（只给本机用，别改成 0.0.0.0）
+ *   --site <dir>      静态站目录，默认 apps/dashboard/dist-demo
+ *   --plan <file>     户型文件，默认 ~/.house3d/plan.json
+ *   --no-control      不允许 AI 开关设备（只读 + 改户型）
+ *   --no-edit         不允许 AI 改户型
+ */
+
+import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..', '..');           // monorepo 根
+const APP = path.join(REPO, 'apps', 'dashboard');      // 看板应用
+
+/* ---------- 参数 ---------- */
+
+function parseArgs(argv) {
+  const out = { port: 7419, host: '127.0.0.1', site: path.join(APP, 'dist-demo'),
+    plan: path.join(os.homedir(), '.house3d', 'plan.json'), control: true, edit: true };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const next = () => argv[++i];
+    if (a === '--port') out.port = Number(next());
+    else if (a === '--host') out.host = next();
+    else if (a === '--site') out.site = path.resolve(next());
+    else if (a === '--plan') out.plan = path.resolve(next());
+    else if (a === '--no-control') out.control = false;
+    else if (a === '--no-edit') out.edit = false;
+    else if (a === '--help' || a === '-h') out.help = true;
+  }
+  return out;
+}
+const args = parseArgs(process.argv.slice(2));
+if (args.help) {
+  const header = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
+    .replace(/^#!.*\n/, '')
+    .split('*/')[0]
+    .replace(/^\/\*\*?/, '')
+    .replace(/^ \* ?/gm, '');
+  console.log(header);
+  process.exit(0);
+}
+const PERMISSIONS = { control: args.control, edit: args.edit };
+
+// 端口可能是 0（让系统挑一个空闲的），真实地址在 listen 之后才知道
+let BASE = `http://${args.host}:${args.port}`;
+
+/* ---------- 浏览器垫片 ----------
+ *
+ * web/src 下的模块是为浏览器写的，但作者刻意把 plan-edit.js 写成"不碰页面，在 Node 下也能跑"。
+ * 这里补上它们真正用到的那几个全局：location / window / localStorage / innerWidth。
+ * 只补到能 import，不模拟 DOM。
+ */
+
+const memory = new Map();
+const shimStorage = {
+  getItem: (k) => (memory.has(String(k)) ? memory.get(String(k)) : null),
+  setItem: (k, v) => { memory.set(String(k), String(v)); },
+  removeItem: (k) => { memory.delete(String(k)); },
+  clear: () => memory.clear(),
+};
+function installBrowserShim() {
+  // Node 24 自带只读的 navigator / location 之类的全局，直接赋值会抛，
+  // 所以统一用 defineProperty，并且失败就算了——用不到那个全局而已。
+  const put = (name, value) => {
+    try { Object.defineProperty(globalThis, name, { value, configurable: true, writable: true }); }
+    catch { /* 这个全局已经是只读的了，模块没用到它 */ }
+  };
+  put('localStorage', shimStorage);
+  put('location', { search: '', href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', pathname: '/' });
+  put('innerWidth', 1440);
+  put('innerHeight', 900);
+  put('navigator', { userAgent: 'house3d-agent-server' });
+  put('document', {
+    documentElement: { classList: { add() {}, remove() {}, toggle() {} } },
+    body: { classList: { add() {}, remove() {} } },
+    querySelector: () => null,
+    createElement: () => ({ style: {}, classList: { add() {}, remove() {} }, setAttribute() {}, appendChild() {} }),
+    addEventListener() {},
+  });
+  put('window', globalThis);
+  put('parent', globalThis);   // 不在 iframe 里，getHass() 会直接返回 null
+}
+installBrowserShim();
+
+/* ---------- 作者自己的模块 ---------- */
+
+/* 看板的源码在 Node 里也要能 import（工具层复用了它的户型编辑引擎），
+   而那些模块 import 裸名 'three' —— Node 端没有 importmap，
+   用共享建模层自带的解析钩子把它指到仓库里那一份 three（和浏览器同一个实例）。 */
+const { registerThreeResolver } = await import('@floorplan/view3d-kit/three-resolver');
+registerThreeResolver();
+
+const { normalize } = await import(pathToFileURL(path.join(APP, 'src', 'config.js')));
+const { createStore } = await import(pathToFileURL(path.join(APP, 'src', 'store.js')));
+const { createAgent } = await import(pathToFileURL(path.join(APP, 'src', 'agent', 'tools.js')));
+
+const STATE_KEY = 'house-control:state:v1';   // store.js 用的 localStorage 键
+
+/* ---------- 户型文件 ---------- */
+
+async function readPlanFile(file) {
+  const text = await fsp.readFile(file, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    // 跟 check_plan.py 一样：坏文件要说清楚是什么问题，不要甩一堆堆栈
+    throw new Error(`户型文件不是合法 JSON：${file}\n  ${e.message}`);
+  }
+}
+async function writePlanFile(file, plan) {
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  // 先写临时文件再改名：AI 写一半掉电也不会留下半个 JSON
+  const tmp = `${file}.tmp`;
+  await fsp.writeFile(tmp, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
+  await fsp.rename(tmp, file);
+}
+
+async function seedPlan() {
+  try { await fsp.access(args.plan); return; } catch { /* 没有就拿 demo 户型做底 */ }
+  const src = path.join(args.site, 'plans', 'demo.json');
+  try {
+    await writePlanFile(args.plan, await readPlanFile(src));
+    console.log(`户型文件不存在，已用 demo 户型初始化：${args.plan}`);
+  } catch (e) {
+    throw new Error(`找不到 demo 户型（${src}）。先跑一次：cd web && npm run build:demo\n${e.message}`);
+  }
+}
+
+/* ---------- 设备状态（落在 localStorage 垫片里，定期存盘） ---------- */
+
+const stateFile = path.join(path.dirname(args.plan), 'state.json');
+try {
+  const saved = await fsp.readFile(stateFile, 'utf8');
+  memory.set(STATE_KEY, saved);
+} catch { /* 没有就从头开始 */ }
+
+/* ---------- Agent 宿主 ---------- */
+
+let home = null;          // { raw, config, store, agent }
+let previousPlan = null;  // 撤销用
+
+function buildHome(raw) {
+  const config = normalize(raw);
+  const store = createStore(config);
+  const agent = createAgent({
+    store, config, raw,
+    // 渲染是浏览器的事：页面开着时，服务端通过 SSE 请它画一张，再把 data URL 收回来。
+    render: async (room) => {
+      const r = await askPageToRender(room);
+      return r?.data ? `data:${r.mimeType || 'image/png'};base64,${r.data}` : null;
+    },
+    onAction: ({ summary }) => { if (summary) console.log(`  · ${summary}`); },
+  });
+  return { raw, config, store, agent };
+}
+
+async function loadHome() {
+  const raw = await readPlanFile(args.plan);
+  home = buildHome(raw);
+}
+
+/* ---------- SSE：把改动推给打开着的页面 ---------- */
+
+const sseClients = new Set();
+function broadcast(event) {
+  const line = `data: ${JSON.stringify(event)}\n\n`;
+  for (const res of sseClients) { try { res.write(line); } catch { sseClients.delete(res); } }
+}
+
+const pendingRenders = new Map();   // id -> { resolve, timer }
+let renderSeq = 0;
+function askPageToRender(room) {
+  return new Promise((resolve) => {
+    const id = `r${++renderSeq}`;
+    const timer = setTimeout(() => { pendingRenders.delete(id); resolve(null); }, 15000);
+    pendingRenders.set(id, { resolve, timer });
+    broadcast({ type: 'render', id, room: room || null });
+  });
+}
+
+// 户型文件准备好之后才建 agent：render 用到的 pendingRenders 必须已经就位
+try {
+  await seedPlan();
+  await loadHome();
+} catch (e) {
+  console.error(`\n  起不来：${e.message}\n`);
+  process.exit(2);
+}
+
+function deviceState() {
+  const s = home.store.state;
+  return { lights: s.lights, acs: s.acs, scene: s.scene };
+}
+
+let lastStateJson = '';
+const stateTimer = setInterval(() => {
+  // 设备状态存盘 + 推给页面
+  const json = memory.get(STATE_KEY);
+  if (json !== undefined) {
+    try { fs.writeFileSync(stateFile, json, 'utf8'); } catch { /* 忽略 */ }
+  }
+  const now = JSON.stringify(deviceState());
+  if (now !== lastStateJson) { lastStateJson = now; broadcast({ type: 'state', state: deviceState() }); }
+}, 2000);
+stateTimer.unref?.();
+
+/* ---------- 调用工具 ---------- */
+
+async function callTool(tool, argsObj, client) {
+  const base = BASE;
+  const result = await home.agent.handle({
+    op: 'call', tool, arguments: argsObj || {}, permissions: PERMISSIONS, base, client: client || null,
+  });
+  if (result.savePlan) {
+    previousPlan = home.raw;
+    await writePlanFile(args.plan, result.savePlan);
+    home = buildHome(result.savePlan);       // 之后的调用看到新户型
+    broadcast({ type: 'plan', plan: result.savePlan });
+    console.log('  · 户型已写入', args.plan);
+  }
+  if (result.undo) {
+    if (!previousPlan) return { content: [{ type: 'text', text: 'Error: 没有可撤销的改动。' }], isError: true };
+    await writePlanFile(args.plan, previousPlan);
+    home = buildHome(previousPlan);
+    broadcast({ type: 'plan', plan: previousPlan });
+    console.log('  · 已撤销上一次改动');
+  }
+  return result;
+}
+
+/* ---------- HTTP ---------- */
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.map': 'application/json', '.txt': 'text/plain; charset=utf-8',
+};
+
+function sendJson(res, code, obj, sessionId) {
+  const body = JSON.stringify(obj);
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  };
+  if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+  res.writeHead(code, headers);
+  res.end(body);
+}
+function sendText(res, code, text, type = 'text/plain; charset=utf-8') {
+  res.writeHead(code, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
+  res.end(text);
+}
+async function readBody(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  if (!chunks.length) return null;
+  const text = Buffer.concat(chunks).toString('utf8');
+  try { return JSON.parse(text); } catch { throw new Error('请求体不是合法 JSON'); }
+}
+
+async function serveStatic(req, res, urlPath) {
+  let rel = decodeURIComponent(urlPath.split('?')[0]);
+  if (rel === '/' || rel === '') rel = '/index.html';
+  const file = path.join(args.site, path.normalize(rel).replace(/^([/\\])+/, ''));
+  if (!file.startsWith(args.site)) { sendText(res, 403, 'Forbidden'); return; }
+  try {
+    const stat = await fsp.stat(file);
+    if (stat.isDirectory()) return serveStatic(req, res, path.posix.join(rel, 'index.html'));
+    const body = await fsp.readFile(file);
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-cache',
+    });
+    res.end(body);
+  } catch {
+    sendText(res, 404, 'Not found');
+  }
+}
+
+/* ---------- MCP（Streamable HTTP，JSON-RPC 2.0） ---------- */
+
+const MCP_VERSION = '2025-06-18';
+
+// 部分 MCP 客户端在 initialize 之后会带上 Mcp-Session-Id，这个服务本身是无状态的，
+// 但照着回一个，兼容性更好。
+const sessions = new Set();
+function newSessionId() {
+  const id = (globalThis.crypto?.randomUUID?.() || `s${Date.now()}${Math.random().toString(16).slice(2)}`);
+  sessions.add(id);
+  return id;
+}
+
+function toMcpTool(t) {
+  return { name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations };
+}
+
+async function mcpDispatch(body) {
+  const { id, method, params } = body || {};
+  const reply = (result) => ({ jsonrpc: '2.0', id, result });
+  const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+  switch (method) {
+    case 'initialize': {
+      const version = params?.protocolVersion && typeof params.protocolVersion === 'string' ? params.protocolVersion : MCP_VERSION;
+      return reply({
+        protocolVersion: version,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'house3d', version: '1.0.0', title: 'House 3D' },
+        instructions: (await home.agent.handle({ op: 'instructions', permissions: PERMISSIONS })).text,
+      });
+    }
+    case 'ping':
+      return reply({});
+    case 'tools/list': {
+      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
+      return reply({ tools: tools.map(toMcpTool) });
+    }
+    case 'tools/call': {
+      const result = await callTool(params?.name, params?.arguments, params?._meta?.client);
+      return reply({
+        content: result.content,
+        isError: Boolean(result.isError),
+        ...(result.structuredContent ? { structuredContent: result.structuredContent } : {}),
+      });
+    }
+    default:
+      if (typeof method === 'string' && method.startsWith('notifications/')) return null; // 通知：没有 id
+      return fail(-32601, `Unknown method ${method}`);
+  }
+}
+
+/* ---------- 主处理 ---------- */
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+  const p = url.pathname;
+  const base = BASE;
+
+  try {
+    /* --- SSE --- */
+    if (p === '/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write(`data: ${JSON.stringify({ type: 'hello', plan: home.raw })}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    /* --- 页面回传渲染结果 --- */
+    if (p === '/render-result' && req.method === 'POST') {
+      const body = await readBody(req);
+      const pending = pendingRenders.get(body?.id);
+      if (pending) { clearTimeout(pending.timer); pendingRenders.delete(body.id); pending.resolve(body); }
+      return sendJson(res, 200, { ok: true });
+    }
+
+    /* --- 户型：页面读它、AI 写它 --- */
+    if (p === '/plan/reset' && req.method === 'POST') {
+      const demo = await readPlanFile(path.join(args.site, 'plans', 'demo.json'));
+      previousPlan = home.raw;
+      await writePlanFile(args.plan, demo);
+      home = buildHome(demo);
+      broadcast({ type: 'plan', plan: demo });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/plan.json') {
+      if (req.method === 'POST') {
+        const body = await readBody(req);
+        const plan = body?.plan || body;
+        previousPlan = home.raw;
+        await writePlanFile(args.plan, plan);
+        home = buildHome(plan);
+        broadcast({ type: 'plan', plan });
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 200, home.raw);
+    }
+
+    /* --- 设备状态快照 --- */
+    if (p === '/state') return sendJson(res, 200, deviceState());
+
+    /* --- HTTP 工具接口 --- */
+    if (p === '/api/tools' && req.method === 'GET') {
+      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
+      return sendJson(res, 200, { tools });
+    }
+    if (p.startsWith('/api/') && req.method === 'POST') {
+      const tool = p.slice('/api/'.length);
+      const body = await readBody(req);
+      const result = await callTool(tool, body, url.searchParams.get('client'));
+      return sendJson(res, 200, result);
+    }
+
+    /* --- MCP --- */
+    if (p === '/mcp' && req.method === 'POST') {
+      const body = await readBody(req);
+      const out = await mcpDispatch(body);
+      const sid = body?.method === 'initialize' ? newSessionId() : req.headers['mcp-session-id'];
+      if (!out) {   // 通知：没有 id，答 202
+        res.writeHead(202, sid ? { 'Mcp-Session-Id': sid } : {});
+        return res.end();
+      }
+      if (out.error) return sendJson(res, 200, out, sid);
+      return sendJson(res, 200, out, sid);
+    }
+    if (p === '/mcp' && req.method === 'DELETE') {
+      const sid = req.headers['mcp-session-id'];
+      if (sid) sessions.delete(sid);
+      res.writeHead(204);
+      return res.end();
+    }
+    if (p === '/mcp' && req.method === 'GET') {
+      // 只读端点：本服务不通过 SSE 推事件，告知客户端用 POST
+      return sendJson(res, 405, { error: 'Use POST for this server (no server-initiated stream).' });
+    }
+
+    /* --- 说明文档 --- */
+    if (p === '/guide' || p === '/guide.md') {
+      const { text } = await home.agent.handle({ op: 'guide', base, permissions: PERMISSIONS });
+      return sendText(res, 200, text, 'text/markdown; charset=utf-8');
+    }
+    if (p === '/instructions') {
+      const { text } = await home.agent.handle({ op: 'instructions', permissions: PERMISSIONS });
+      return sendText(res, 200, text);
+    }
+    if (p === '/openapi.json') {
+      const { tools } = await home.agent.handle({ op: 'tools', permissions: PERMISSIONS });
+      const paths = {};
+      for (const t of tools) {
+        paths[`/api/${t.name}`] = { post: { summary: t.title, description: t.description, requestBody: { required: true, content: { 'application/json': { schema: t.inputSchema } } }, responses: { 200: { description: t.description } } } };
+      }
+      paths['/api/tools'] = { get: { summary: 'All tools with their JSON schemas', responses: { 200: { description: 'ok' } } } };
+      paths['/plan.json'] = { get: { summary: 'The floor plan as JSON', responses: { 200: { description: 'ok' } } } };
+      return sendJson(res, 200, {
+        openapi: '3.1.0', info: { title: 'House 3D', version: '1.0.0', description: 'Read and change the 3D floor plan of this home.' },
+        paths,
+      });
+    }
+
+    /* --- 动作链接：只能打开链接的聊天助手也能用 --- */
+    if (p.startsWith('/do/')) {
+      const parts = p.slice('/do/'.length).split('/').filter(Boolean).map(decodeURIComponent);
+      const result = await home.agent.handle({ op: 'link', path: parts, base, permissions: PERMISSIONS, client: url.searchParams.get('client') });
+      const code = result.ok === false ? (result.status || 400) : 200;
+      return sendText(res, code, result.text || '', 'text/plain; charset=utf-8');
+    }
+
+    /* --- 静态站 --- */
+    return serveStatic(req, res, p);
+  } catch (e) {
+    console.error(e);
+    return sendJson(res, 500, { error: e.message });
+  }
+});
+
+/* ---------- 启动 ---------- */
+
+if (!fs.existsSync(args.site)) {
+  console.error(`静态站不存在：${args.site}\n先跑一次：cd web && npm run build:demo`);
+  process.exit(1);
+}
+
+server.listen(args.port, args.host, () => {
+  BASE = `http://${args.host}:${server.address().port}`;
+  const base = BASE;
+  console.log('');
+  console.log('  House 3D · 独立版 AI 接入层');
+  console.log('  ─────────────────────────────────────────────');
+  console.log(`  站点     ${base}/`);
+  console.log(`  户型文件 ${args.plan}`);
+  console.log('');
+  console.log(`  MCP      ${base}/mcp        (Claude / ChatGPT / Cursor)`);
+  console.log(`  HTTP     POST ${base}/api/<tool>`);
+  console.log(`  工具清单 GET  ${base}/api/tools`);
+  console.log(`  说明文档 GET  ${base}/guide`);
+  console.log('');
+  console.log(`  权限：改户型 ${PERMISSIONS.edit ? '开' : '关'} · 开关设备 ${PERMISSIONS.control ? '开' : '关'}`);
+  console.log('  Ctrl+C 停止');
+  console.log('');
+  console.log(`LISTENING ${base}`);   // 给脚本读：端口可能是 0（系统挑的）
+});

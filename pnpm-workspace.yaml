@@ -1,3 +1,8 @@
 packages:
   - apps/*
   - packages/*
+
+# 看板用 vite 打包，vite 依赖 esbuild —— esbuild 的二进制要跑安装脚本才下得下来。
+# 不在这里放行，pnpm 会跳过它，构建时报「esbuild 不可用」。
+onlyBuiltDependencies:
+  - esbuild

@@ -8,6 +8,9 @@
     "start": "pnpm --filter @floorplan/studio start",
     "start:local": "node scripts/start-local-ai.mjs",
     "start:env": "pnpm --filter @floorplan/studio start:env",
+    "dev:dashboard": "pnpm --filter @floorplan/dashboard dev",
+    "start:agent": "pnpm --filter @floorplan/agent-server start",
+    "build:dashboard": "pnpm --filter @floorplan/dashboard build",
     "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs",
     "test": "pnpm -r test"
   }

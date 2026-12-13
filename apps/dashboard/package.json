@@ -1,0 +1,24 @@
+{
+  "name": "@floorplan/dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "实时 3D 家庭仪表盘：Home Assistant 卡片 / 独立版",
+  "scripts": {
+    "dev": "vite",
+    "dev:demo": "vite --open /demo.html",
+    "build": "vite build",
+    "build:demo": "vite build --config vite.demo.config.js",
+    "preview:demo": "vite preview --outDir dist-demo",
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "@floorplan/design-domain": "workspace:*",
+    "@floorplan/plan-bridge": "workspace:*",
+    "@floorplan/view3d-kit": "workspace:*",
+    "lucide": "^0.544.0"
+  },
+  "devDependencies": {
+    "vite": "^6.3.5"
+  }
+}

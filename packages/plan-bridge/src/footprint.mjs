@@ -9,6 +9,7 @@
  *   adjust  3D 模型在标称宽度之外额外加出的部分（床架 10 cm）
  *   fixed   占地与标称宽度无关（这类家具实时侧根本不读 width）
  *   sizeOnly 只有 size 有效、width 不参与计算（地毯）
+ *   depthFrom 深度从条目的另一个字段取（楼梯的进深写在 depth 上）
  */
 export const FOOTPRINTS = {
   rug:        { w: 2,    d: 1.4,  sizeOnly: true },
@@ -32,7 +33,7 @@ export const FOOTPRINTS = {
   desk:       { w: 1.4,  d: 0.65 },
   wardrobe:   { w: 1.6,  d: 0.6 },
   bookshelf:  { w: 1,    d: 0.32 },
-  stairs:     { w: 1,    d: 2.8 },
+  stairs:     { w: 1,    d: 2.8, depthFrom: 'depth' },
 };
 
 export const DEFAULT_FOOTPRINT = { w: 0.6, d: 0.6 };
@@ -51,7 +52,9 @@ export function footprintOfItem(item) {
   }
   if (def.sizeOnly || def.fixed) return [def.w, def.d];
   const w = Number.isFinite(item?.width) && item.width > 0 ? item.width : def.w;
-  return [w + (def.adjust ?? 0), def.d];
+  const depth = def.depthFrom && Number.isFinite(item?.[def.depthFrom]) && item[def.depthFrom] > 0
+    ? item[def.depthFrom] : def.d;
+  return [w + (def.adjust ?? 0), depth];
 }
 
 /** 由标称宽度算出占地（不含 size）——回写实时侧时用来判断「尺寸有没有被改过」 */

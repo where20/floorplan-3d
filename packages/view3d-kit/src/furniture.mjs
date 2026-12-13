@@ -219,6 +219,8 @@ export function buildFurnitureBuiltin(f){
       [[w, d, .01, c, 0], [w - .16, d - .16, .002, darker(c, .82), .01], [w - .26, d - .26, .002, lighter(c, .12), .0115]].forEach(([a, b, h, cc, y]) => {
         const r = box(a, h, b, mat(cc, {roughness:1}), 0, y + .002); r.castShadow = false; g.add(r);
       });
+      /* 地毯是摊在地上的一片：不投影。flat 标记让看板也知道（它按标记统一处理阴影） */
+      g.userData.flat = true;
       break;
     case 'plant': {
       const r = Math.min(w, d)/2, H = .9 + r*1.6, pot = mat('#d9d2c5', {roughness:.6}), lm = [mat('#5f8f4e', {roughness:.6, side:THREE.DoubleSide}), mat('#79a862', {roughness:.6, side:THREE.DoubleSide})];
