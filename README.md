@@ -100,6 +100,29 @@ pnpm start
 
 一条命令，三个应用，一个端口。不用再开三个终端、记三个地址。
 
+### 用 Docker 跑完整版（推荐上服务器的方式）
+
+GitHub Pages 只能托管静态的看板演示站，**跑不了工作台 + MCP + 实时联动那套完整服务**（那需要 Node 服务端）。要完整版就用容器：
+
+```bash
+docker compose up -d --build
+# 工作台 http://127.0.0.1:8080/
+# 看板   http://127.0.0.1:8080/house/
+# MCP    http://127.0.0.1:8080/mcp
+```
+
+- 家放在具名卷 `house-data`（容器内 `/data/plan.json`）：容器删了重建，家还在
+- 端口默认映射成 **8080**（避开本机 node 服务的 3000），要改就改 `docker-compose.yml` 的 `ports`
+- 容器以非 root 用户运行，带健康检查；`docker logs house3d` 看日志
+- 镜像基于 `node:22-bookworm-slim`，自带依赖与看板演示站构建
+
+不用 compose 也可以：
+
+```bash
+docker build -t house3d/house:local .
+docker run -d --name house3d -p 8080:3000 -v house-data:/data house3d/house:local
+```
+
 ### 同步到 GitHub 与在线演示
 
 ```bash

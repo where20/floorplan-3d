@@ -1,0 +1,10 @@
+# 构建产物与本机杂物不要进镜像
+node_modules
+**/node_modules
+.git
+.gitignore
+.workbuddy
+apps/dashboard/dist
+apps/dashboard/dist-demo
+**/*.log
+*.tmp

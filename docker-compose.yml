@@ -1,0 +1,28 @@
+# 家庭服务：整个家一个容器
+#
+#   docker compose up -d --build
+#   工作台 http://127.0.0.1:8080/
+#   看板   http://127.0.0.1:8080/house/
+#   MCP    http://127.0.0.1:8080/mcp
+#
+# 端口映射成 8080，是为了不跟本机那个 node 服务（3000）打架。
+# 要用 3000 就改下面的 "3000:3000"。
+
+services:
+  house:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: house3d/house:local
+    container_name: house3d
+    ports:
+      - "8080:3000"
+    environment:
+      # 家在卷里：容器删了重建，家还在
+      FLOORPLAN_LIVE_HOME: /data/plan.json
+    volumes:
+      - house-data:/data
+    restart: unless-stopped
+
+volumes:
+  house-data:

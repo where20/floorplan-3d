@@ -99,6 +99,29 @@ pnpm start
 
 One command, three apps, one port — no more three terminals and three addresses.
 
+### Running the full version with Docker (recommended for servers)
+
+GitHub Pages can only host the static dashboard demo — it cannot run the workbench + MCP + live-sync stack (that needs a Node server). For the full version use the container:
+
+```bash
+docker compose up -d --build
+# Workbench http://127.0.0.1:8080/
+# Dashboard  http://127.0.0.1:8080/house/
+# MCP        http://127.0.0.1:8080/mcp
+```
+
+- The home lives in the named volume `house-data` (`/data/plan.json` inside the container): remove the container and the home survives
+- The port maps to **8080** by default (to avoid clashing with a local node server on 3000) — change `ports` in `docker-compose.yml` if you want another
+- The container runs as a non-root user and ships a health check; `docker logs house3d` shows the logs
+- The image is based on `node:22-bookworm-slim` and builds the dashboard demo site inside
+
+Without compose:
+
+```bash
+docker build -t house3d/house:local .
+docker run -d --name house3d -p 8080:3000 -v house-data:/data house3d/house:local
+```
+
 ### Syncing to GitHub and the live demo
 
 ```bash
