@@ -141,8 +141,18 @@ const STATE_KEY = 'house-control:state:v1';   // store.js 用的 localStorage �
 
 /* ---------- 户型文件 ---------- */
 
-/** 自己写了几次：监听器看到这些改动就不用再广播了（下面已经广播过） */
-let selfWrites = 0;
+/* ⚠️ 这里**不要**用「自己写了几次」那种计数器来区分自己写的改动。
+ *
+ * 原来有个 selfWrites 计数：自己写完就记一笔，监听器看到事件就跳过。
+ * 问题在不同平台上事件数不一样：
+ *   Windows：写 tmp 再 rename → 'plan.json' 的事件来两次（多一次才没出事）
+ *   Linux  ：写 tmp 再 rename → 'plan.json' 的事件只有一次
+ * 于是 Linux 上（容器里）那唯一的一次被当成「自己写的」吞掉，
+ * 工作台明明写回了、看板却不动。
+ *
+ * 现在不需要它了：自己写完立刻就把内存里的户型换掉并广播过了，
+ * 监听器稍后触发时 reloadFromDisk() 会发现「文件内容跟内存里的一样」，
+ * 直接返回 —— 内容比对既准又跟平台无关。 */
 
 async function readPlanFile(file) {
   const text = await fsp.readFile(file, 'utf8');
@@ -159,8 +169,8 @@ async function writePlanFile(file, plan) {
   const tmp = `${file}.tmp`;
   await fsp.writeFile(tmp, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
   await fsp.rename(tmp, file);
-  /* 自己写的这一次不用再走监听器：写完下面已经广播过了 */
-  selfWrites++;
+  /* 自己写的这一次不用再走监听器：写完下面已经广播过了；
+     监听器稍后触发时 reloadFromDisk() 会发现内容没变，直接返回。 */
 }
 
 async function seedPlan() {
@@ -281,7 +291,6 @@ function watchPlanFile() {
   try {
     const watcher = fs.watch(dir, (event, filename) => {
       if (filename && filename !== name) return;          // 临时文件、别的文件：不管
-      if (selfWrites > 0) { selfWrites--; return; }      // 自己写的，已经广播过了
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => { reloadTimer = null; reloadFromDisk(); }, 200);
     });

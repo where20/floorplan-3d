@@ -157,7 +157,6 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
     直接覆盖写到一半掉电会留下半个 JSON，服务端下次启动就起不来。
 35. **监听户型文件要监听目录**，不是监听文件本身：写文件是 rename 替换，
     盯着旧文件的监听器当场失效，外部改动就再也同步不上了。
-    还要给自己写的次数记个账（`selfWrites`），否则页面会收到两遍同样的户型。
 36. 写回真实家庭前必须确认当前打开的是导入的那套（按钮置灰，别用弹窗兜底）：
     `confirm()` 会挂起 `Runtime.evaluate`，浏览器验收脚本会整个卡死。
 37. **统一服务里「家」只有一个**：`apps/house` 把 `FLOORPLAN_LIVE_HOME` 设成自己管的户型文件，
@@ -171,6 +170,12 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
 41. **「导入真实家庭」的户型 id 是现算的**（第一次 `live-home`，再导入一次 `live-home-2`）：
     拿 `plan.id === 'live-home'` 当判据，导入两次以后「写回真实家庭」就会永远置灰。
     要记住上次导入拿到的那个 id（`markLivePlan()`），写回与自动同步都以它为准。
+42. **别用「自己写了几次」那种计数器判断改动是不是自己弄的**：
+    `fs.watch` 在不同平台上给的事件数不一样 —— 「写 tmp 再 rename」在 Windows 上
+    `plan.json` 的事件来两次，在 Linux（容器）上只有一次。
+    靠计数跳过事件，Linux 上会把唯一那次外部改动吞掉（工作台写回了、看板却不动）。
+    现在不靠计数：自己写完就换了内存里的户型并广播过，监听器触发时
+    `reloadFromDisk()` 发现内容没变就自己返回 —— **内容比对与平台无关**。
 
 ## 命令
 

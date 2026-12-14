@@ -14,7 +14,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, copyFileSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -331,4 +331,50 @@ test('户型文件被外部改了 → 服务端重新载入（看板靠这个刷
   }
   assert.equal(after.name, '外部改过的家', '外部改了户型文件，服务端应当重新载入');
   assert.equal(after.furniture.length, 3);
+});
+
+test('刚启动（户型文件是现初始化的）后，第一次外部改动也必须被看见', async () => {
+  /* 这是容器里踩过的坑：启动时「文件不存在 → 用 demo 初始化」那一次写入
+     被记成了「自己写的」，于是监听器把**第一次外部改动**当成自己写的吞掉 ——
+     症状是工作台写回了、看板却不动。
+     所以这里起一个全新的服务（户型文件还不存在），改第一次就要有反应。 */
+  const dir = mkdtempSync(join(tmpdir(), 'h3d-agent-fresh-'));
+  mkdirSync(join(dir, 'site', 'plans'), { recursive: true });
+  copyFileSync(DEMO_PLAN, join(dir, 'site', 'plans', 'demo.json'));
+  const freshPlan = join(dir, 'plan.json');       // 故意不存在 → 走初始化那条路
+
+  const proc = spawn(process.execPath, [SERVER, '--port', '0', '--site', join(dir, 'site'),
+    '--plan', freshPlan], { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  const freshBase = await new Promise((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error('新服务 30 秒内没起来')), 30000);
+    proc.stdout.on('data', (d) => {
+      out += d.toString();
+      const m = out.match(/LISTENING (\S+)/);
+      if (m) { clearTimeout(timer); resolveReady(m[1]); }
+    });
+    proc.on('exit', (code) => { clearTimeout(timer); rejectReady(new Error(`新服务退出了（${code}）`)); });
+  });
+
+  try {
+    const readPlan = async () => JSON.parse(await (await fetch(`${freshBase}/plan.json`)).text());
+    assert.ok((await readPlan()).rooms.length, '初始化的户型应该读得到');
+
+    /* 第一次外部改动：写临时文件再改名（工作台「写回真实家庭」就是这个写法） */
+    const changed = JSON.parse(readFileSync(freshPlan, 'utf8'));
+    changed.name = '改过的家';
+    writeFileSync(`${freshPlan}.tmp`, `${JSON.stringify(changed, null, 2)}\n`, 'utf8');
+    renameSync(`${freshPlan}.tmp`, freshPlan);
+
+    let after = null;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      after = await readPlan();
+      if (after.name === '改过的家') break;
+    }
+    assert.equal(after.name, '改过的家', '第一次外部改动就必须被看见');
+  } finally {
+    proc.kill();
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
 });
