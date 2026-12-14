@@ -202,6 +202,24 @@ async function loadStateFile() {
   } catch { /* 没有就从头开始 */ }
 }
 
+/** 状态文件被别的实例改了 → 读回来。
+ *
+ *  两个实例共用一个家目录时（Docker + 本机 node），一个改了灯，
+ *  另一个也得看到 —— 否则两个看板上的灯不一样，又变成「不是同一个家」。
+ *  读回来之后用 store.adopt() 套到活的状态上（adopt 不往设备发命令：
+ *  改的那一边已经发过了）。 */
+async function reloadStateFromDisk() {
+  const before = memory.get(STATE_KEY);
+  await loadStateFile();
+  const after = memory.get(STATE_KEY);
+  if (!after || after === before) return;
+  console.log('  · 设备状态被外部修改，已重新载入');
+  try {
+    const s = JSON.parse(after);
+    home?.store?.adopt?.({ lights: s.lights, acs: s.acs, scene: s.scene });
+  } catch { /* 状态文件坏了就先用默认 */ }
+}
+
 /* ---------- Agent 宿主 ---------- */
 
 let home = null;          // { raw, config, store, agent }
@@ -288,9 +306,17 @@ async function reloadFromDisk() {
 function watchPlanFile() {
   const dir = path.dirname(args.plan);
   const name = path.basename(args.plan);
+  const stateName = path.basename(stateFilePath());
   try {
     const watcher = fs.watch(dir, (event, filename) => {
-      if (filename && filename !== name) return;          // 临时文件、别的文件：不管
+      if (!filename) return;
+      /* 设备状态文件：别的实例改了灯，这里读回来 */
+      if (filename === stateName) {
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => { reloadTimer = null; reloadStateFromDisk(); }, 200);
+        return;
+      }
+      if (filename !== name) return;          // 临时文件、别的文件：不管
       clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => { reloadTimer = null; reloadFromDisk(); }, 200);
     });
@@ -300,6 +326,53 @@ function watchPlanFile() {
   } catch (e) {
     console.log('  · 监听户型文件失败（外部改动不会自动同步）：', e.message);
   }
+  startPlanPoll();
+}
+
+/* ---------- 轮询兜底 ----------
+ *
+ * fs.watch 靠的是 inotify（Linux）/ ReadDirectoryChangesW（Windows）。
+ * 「家文件放在宿主机目录、再挂进容器」这种用法下，Docker Desktop 的文件共享层
+ * **不给容器里的 inotify 发通知** —— 宿主机那边改了，容器里的看板纹丝不动。
+ *
+ * 所以额外每 1 秒 stat 一次：mtime 或大小变了就重新载入。
+ * 一次 stat 的代价可以忽略，换来「两个实例共用一个家文件」也不会漏更新。 */
+let planPollTimer = null;
+let lastPlanStamp = '';
+let lastStateStamp = '';
+
+function planStamp() {
+  try {
+    const st = fs.statSync(args.plan);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch { return ''; }        // 文件还没生成
+}
+
+function stateStamp() {
+  try {
+    const st = fs.statSync(stateFilePath());
+    return `${st.mtimeMs}:${st.size}`;
+  } catch { return ''; }
+}
+
+function startPlanPoll() {
+  if (planPollTimer) return;
+  lastPlanStamp = planStamp();
+  lastStateStamp = stateStamp();
+  planPollTimer = setInterval(() => {
+    const now = planStamp();
+    if (now && now !== lastPlanStamp) {
+      lastPlanStamp = now;
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => { reloadTimer = null; reloadFromDisk(); }, 150);
+    }
+    const s = stateStamp();
+    if (s && s !== lastStateStamp) {
+      lastStateStamp = s;
+      reloadStateFromDisk();
+    }
+  }, 1000);
+  planPollTimer.unref?.();
 }
 
 function deviceState() {
@@ -308,13 +381,25 @@ function deviceState() {
 }
 
 let lastStateJson = '';
+let lastWrittenStateJson = '';
 let stateTimer = null;
 function startStateTimer() {
   if (stateTimer) return;
   stateTimer = setInterval(() => {
     // 设备状态存盘 + 推给页面
-    const json = memory.get(STATE_KEY);
-    if (json !== undefined) {
+    let json = memory.get(STATE_KEY);
+    if (json === undefined) {
+      /* 还没有状态文件：先把当前状态写出来。
+         两个实例共用一个家目录时（Docker + 本机 node），状态文件从一开始就在，
+         才有得共享 —— 不然谁先动手谁说了算。 */
+      json = JSON.stringify({ home: home?.config?.name ?? '', ...deviceState() });
+      memory.set(STATE_KEY, json);
+    }
+    /* 存盘只在内容真的变了时写：
+       两个实例共用一个家目录时（Docker + 本机 node），无条件写会互相覆盖
+       对方刚写进去的状态 —— 变成「谁后写谁赢」。 */
+    if (json !== undefined && json !== lastWrittenStateJson) {
+      lastWrittenStateJson = json;
       try { fs.writeFileSync(stateFilePath(), json, 'utf8'); } catch { /* 忽略 */ }
     }
     const now = JSON.stringify(deviceState());

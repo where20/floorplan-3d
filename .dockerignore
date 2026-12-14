@@ -6,5 +6,6 @@ node_modules
 .workbuddy
 apps/dashboard/dist
 apps/dashboard/dist-demo
+data
 **/*.log
 *.tmp

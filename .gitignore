@@ -34,6 +34,11 @@ data/projects.json
 data/*.tmp
 **/data/*.tmp
 
+# 「家」本身：Docker 与本机 node 版共用这个目录里的户型文件（不入库）
+/data/plan.json
+/data/state.json
+/data/*.tmp
+
 # WorkBuddy / Agent 元数据（不入库）
 .workbuddy/
 .wbapp_*.genie

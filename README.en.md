@@ -110,10 +110,11 @@ docker compose up -d --build
 # MCP        http://127.0.0.1:8080/mcp
 ```
 
-- The home lives in the named volume `house-data` (`/data/plan.json` inside the container): remove the container and the home survives
+- The home lives in the repository's `data/` directory (gitignored): visible on the host, easy to back up
 - The port maps to **8080** by default (to avoid clashing with a local node server on 3000) — change `ports` in `docker-compose.yml` if you want another
 - The container runs as a non-root user and ships a health check; `docker logs house3d` shows the logs
 - The image is based on `node:22-bookworm-slim` and builds the dashboard demo site inside
+- A local node instance can share that same home file, and then it is the same home: `node apps/house/server.mjs --port 3000 --home ./data/plan.json`
 
 Without compose:
 
@@ -156,8 +157,10 @@ Three shared packages hold them together:
 Three flows connect the apps:
 
 1. **Agent → home**: `design_autolayout` over MCP rewrites the plan file, an open dashboard page updates over SSE, and `undo_floor_plan_edit` puts it back
-2. **Home → workbench**: `GET /api/live-home` reads the dashboard's home (with the live state of its lights and air conditioners); "More ▾ → Import the real home" opens it
-3. **Workbench → home**: "More ▾ → Write back to the real home" converts the design back into the live-home schema and writes it into the same file (the device layer comes back untouched); the dashboard watches that file and refreshes itself — **measured at 0.4 s**. If you would rather not click, switch on "Auto-sync changes to the dashboard" in the same menu: every change is written back on its own (off by default, and it only acts on the imported real home)
+2. **Home → workbench**: `GET /api/live-home` reads the dashboard's home (with the live state of its lights and air conditioners). **The workbench loads it on startup** — the 2D plan, the 3D scene and the dashboard are the same home by default. The badge in the top bar says "Real home" (or "Sample plan" when you are on a sample plan), so you can tell at a glance whether the three views show the same home
+3. **Workbench → home**: a change in the workbench is **written back to the real home automatically** (0.6 s debounce); the dashboard watches that file and refreshes itself — **measured at 0.4 s**. You can turn auto-sync off under "More ▾ → File", or push once by hand with "Write back to the real home"
+
+> The workbench used to open on a sample plan while the dashboard showed the real home, so the two looked like different homes entirely — that was the "nothing is connected" feeling. Now they are the same home by default.
 
 ```bash
 pnpm start                                     # the family service: one port, three apps
@@ -166,6 +169,12 @@ curl http://127.0.0.1:3000/guide               # the doc an agent reads first
 
 pnpm start:studio                             # workbench only (3000)
 pnpm start:agent                              # AI access layer only (7419)
+```
+
+**There is only one home**: `--home <file>` (or `FLOORPLAN_LIVE_HOME`) says where it lives; the default is `~/.house3d/plan.json`. Two services running at once means **two homes** — point both at the same file to make them one home:
+
+```bash
+node apps/house/server.mjs --port 3000 --home ./data/plan.json
 ```
 
 ## Optional: enabling AI refinement (works fine without it)

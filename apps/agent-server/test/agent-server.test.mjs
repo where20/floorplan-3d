@@ -333,6 +333,35 @@ test('户型文件被外部改了 → 服务端重新载入（看板靠这个刷
   assert.equal(after.furniture.length, 3);
 });
 
+test('状态文件被外部改了 → 设备状态跟着变（两个实例共用一个家目录时）', async () => {
+  /* 两个实例（Docker + 本机 node）共用一个家目录时，一个改了灯，
+     另一个也得看到 —— 否则两个看板上的灯不一样，又变成「不是同一个家」。 */
+  const plan = await getJson('/plan.json');
+  const lamp = plan.lights.find((l) => l.type === 'table');
+  assert.ok(lamp, 'demo 户型里应该有一盏台灯');
+  const stateFile = join(dirname(planFile), 'state.json');
+
+  let saved = null;
+  for (let i = 0; i < 40; i++) {           // 状态文件是服务跑起来后才写出来的
+    await new Promise((r) => setTimeout(r, 100));
+    try { saved = JSON.parse(readFileSync(stateFile, 'utf8')); break; } catch { /* 还没写 */ }
+  }
+  assert.ok(saved, '状态文件应当被写出来');
+
+  const before = await getJson('/state');
+  const was = Boolean(before.lights[lamp.id]?.on);
+  saved.lights = { ...saved.lights, [lamp.id]: { ...(saved.lights?.[lamp.id] || {}), on: !was } };
+  writeFileSync(stateFile, JSON.stringify(saved), 'utf8');
+
+  let after = null;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    after = await getJson('/state');
+    if (Boolean(after.lights[lamp.id]?.on) !== was) break;
+  }
+  assert.equal(Boolean(after.lights[lamp.id]?.on), !was, '外部改了状态文件，服务端应当跟着变');
+});
+
 test('刚启动（户型文件是现初始化的）后，第一次外部改动也必须被看见', async () => {
   /* 这是容器里踩过的坑：启动时「文件不存在 → 用 demo 初始化」那一次写入
      被记成了「自己写的」，于是监听器把**第一次外部改动**当成自己写的吞掉 ——
