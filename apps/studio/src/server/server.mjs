@@ -39,16 +39,23 @@ const STATIC_ROOTS = [
   { prefix: '/', dir: APP_ROOT },
 ];
 
-export async function createAppServer({ dataFile = DATA_FILE, plansDir = PLANS_DIR } = {}) {
+/**
+ * 请求处理器（不绑端口）。
+ *
+ * 为什么要单独拆出来：「家庭服务」（apps/house）要把工作台、看板、AI 接入层
+ * 收进**同一个端口**，于是需要一个能被别人调用的请求处理器 ——
+ * createAppServer() 只是它的薄包装。
+ */
+export async function createAppHandler({ dataFile = DATA_FILE, plansDir = PLANS_DIR, house = false } = {}) {
   const store = await new ProjectStore(dataFile).init();
   /* 启动即注册 data/plans/*.json 户型；单个文件出错只跳过，不影响服务启动 */
   const { loaded, skipped } = await loadPlansFromDir(plansDir);
   if (loaded.length) console.log(`plans: loaded ${loaded.join(', ')} from ${plansDir}`);
   for (const s of skipped) console.warn(`plans: skipped ${s.file} — ${s.error}`);
-  return createHttpServer(async (request, response) => {
+  return async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
-      if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url, store);
+      if (url.pathname.startsWith('/api/')) return await handleApi(request, response, url, store, { house });
       return await serveStatic(response, url.pathname);
     } catch (error) {
       const status = error.statusCode ?? 500;
@@ -61,14 +68,21 @@ export async function createAppServer({ dataFile = DATA_FILE, plansDir = PLANS_D
         message: status >= 500 && !expose ? '服务器处理请求失败' : error.message,
       });
     }
-  });
+  };
 }
 
-async function handleApi(request, response, url, store) {
+/** 独立运行工作台时的 http.Server */
+export async function createAppServer(options = {}) {
+  return createHttpServer(await createAppHandler(options));
+}
+
+async function handleApi(request, response, url, store, context = {}) {
   const { method = 'GET' } = request;
 
+  /* house=true 表示「家庭服务」把看板也挂上来了（/house/），
+     工作台据此显示「看板」入口 —— 单独跑工作台时那个地址是不存在的。 */
   if (url.pathname === '/api/health' && method === 'GET') {
-    return sendJson(response, 200, { ok: true, service: 'floorplan-studio', plans: listPlans().length });
+    return sendJson(response, 200, { ok: true, service: 'floorplan-studio', plans: listPlans().length, house: Boolean(context.house) });
   }
   if (url.pathname === '/api/challenges' && method === 'GET') return sendJson(response, 200, { challenges });
 

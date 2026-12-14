@@ -89,22 +89,27 @@ Run the complete application with Node.js 20+:
 
 ```bash
 pnpm start
-# Visit http://127.0.0.1:3000
+# Workbench  http://127.0.0.1:3000
+# Dashboard  http://127.0.0.1:3000/house/
+# MCP        http://127.0.0.1:3000/mcp
 ```
+
+One command, three apps, one port — no more three terminals and three addresses.
 
 Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm test` for tests. Opening `apps/studio/index.html` directly still provides the core editor and offline challenge fallback, while the project library requires the server.
 
 > Three.js (r160) ships in `packages/view3d-kit/vendor/three/` and is served by the app itself, so **opening 3D needs no network** — the old jsDelivr CDN path took up to 16 s for the first byte of 1.27 MB.
 
-## Three apps, one home
+## One port, one home
 
-The repository now holds three applications that share one domain layer and one modelling layer:
+The repository holds three applications plus one front door, sharing one domain layer and one modelling layer:
 
-| App | What it is | Run it |
+| App | What it is | Where it lives in the unified service |
 |---|---|---|
-| `apps/studio` | the design workbench: furniture on a 2D plan, walls moved, one click to 3D | `pnpm start` → http://127.0.0.1:3000 |
-| `apps/dashboard` | the family dashboard: the home as it is — real lights, air conditioners, scenes, 3D stage | `pnpm --filter @floorplan/dashboard build:demo`, then `pnpm start:agent` |
-| `apps/agent-server` | the AI access layer: MCP / HTTP / action links, so any agent can read and change the home | `pnpm start:agent` → http://127.0.0.1:7419 |
+| `apps/house` | the family service: one process, one port, the three apps behind it | http://127.0.0.1:3000 |
+| `apps/studio` | the design workbench: furniture on a 2D plan, walls moved, one click to 3D | `/` |
+| `apps/dashboard` | the family dashboard: the home as it is — real lights, air conditioners, scenes, 3D stage | `/house/` |
+| `apps/agent-server` | the AI access layer: MCP / HTTP / action links, so any agent can read and change the home | `/mcp`, `/api/<tool>` |
 
 Three shared packages hold them together:
 
@@ -119,9 +124,12 @@ Three flows connect the apps:
 3. **Workbench → home**: "More ▾ → Write back to the real home" converts the design back into the live-home schema and writes it into the same file (the device layer comes back untouched); the dashboard watches that file and refreshes itself — **measured at 0.4 s**
 
 ```bash
-pnpm --filter @floorplan/dashboard build:demo   # build the dashboard demo site
-pnpm start:agent                               # start the AI access layer (7419 by default)
-curl http://127.0.0.1:7419/api/tools           # 17 tools: 9 device + 8 design
+pnpm start                                     # the family service: one port, three apps
+curl http://127.0.0.1:3000/api/tools          # 17 tools: 9 device + 8 design
+curl http://127.0.0.1:3000/guide               # the doc an agent reads first
+
+pnpm start:studio                             # workbench only (3000)
+pnpm start:agent                              # AI access layer only (7419)
 ```
 
 ## Optional: enabling AI refinement (works fine without it)
@@ -173,6 +181,7 @@ Switching to another OpenAI-compatible vision service only needs `FLOORPLAN_VLM_
 - Floor-plan bridge: `packages/plan-bridge` translates the live home (metres, rectangular rooms) into a design plan (millimetres, polygon rooms) and back; the device layer (lights / air conditioners / scenes) is carried across untouched
 - Design tool layer: `packages/agent-core` packages the `design-domain` rules as AI tools (`design_inspect` / `design_autolayout` / `design_fix` / `design_style` / `design_schemes` / `design_quote` / `design_shot_prompt`) that work on a real home
 - AI access layer: `apps/agent-server` merges the dashboard's device tools and the design tools into one MCP / HTTP tool list (17 tools); a change writes the plan file and pushes it to the open page
+- Family service: `apps/house` runs one process on one port and routes by path — workbench (`/`), dashboard (`/house/`), AI access layer (`/mcp`, `/api/<tool>`); all three read and write **the same home** (`FLOORPLAN_LIVE_HOME`)
 - Data: versioned JSON project store with serialized and atomic writes
 - Offline fallback: editor state continues to persist in `localStorage`
 

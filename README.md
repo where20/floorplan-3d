@@ -90,22 +90,27 @@ cd <仓库目录>
 
 ```bash
 pnpm start
-# 访问 http://127.0.0.1:3000
+# 工作台 http://127.0.0.1:3000
+# 看板   http://127.0.0.1:3000/house/
+# MCP    http://127.0.0.1:3000/mcp
 ```
+
+一条命令，三个应用，一个端口。不用再开三个终端、记三个地址。
 
 开发模式使用 `pnpm dev`，语法检查使用 `pnpm check`，测试使用 `pnpm test`。直接打开 `apps/studio/index.html` 仍可使用核心编辑器和离线挑战，但云端方案库需要服务端。
 
 > Three.js（r160）已随仓库放在 `packages/view3d-kit/vendor/three/`，由服务端直接提供，**打开 3D 不需要联网**；此前走 jsDelivr CDN 时实测首包要 16s。
 
-## 三个应用 · 一个家
+## 一个端口 · 一个家
 
-这个仓库里现在有三个应用，共享同一套领域层与建模层：
+这个仓库里是三个应用 + 一个统一入口，共享同一套领域层与建模层：
 
-| 应用 | 是什么 | 跑起来 |
+| 应用 | 是什么 | 在统一服务里的地址 |
 |---|---|---|
-| `apps/studio` | 设计工作台：在 2D 平面图上摆家具、拆改墙体，一键切 3D | `pnpm start` → http://127.0.0.1:3000 |
-| `apps/dashboard` | 家庭看板：这个家现在什么样 —— 真实的灯、空调、场景与 3D 舞台 | `pnpm --filter @floorplan/dashboard build:demo`，再 `pnpm start:agent` |
-| `apps/agent-server` | AI 接入层：MCP / HTTP / 动作链接，让任何 AI 读写这个家 | `pnpm start:agent` → http://127.0.0.1:7419 |
+| `apps/house` | 家庭服务：一个进程一个端口，把下面三个收在一起 | http://127.0.0.1:3000 |
+| `apps/studio` | 设计工作台：在 2D 平面图上摆家具、拆改墙体，一键切 3D | `/` |
+| `apps/dashboard` | 家庭看板：这个家现在什么样 —— 真实的灯、空调、场景与 3D 舞台 | `/house/` |
+| `apps/agent-server` | AI 接入层：MCP / HTTP / 动作链接，让任何 AI 读写这个家 | `/mcp` `/api/<tool>` |
 
 它们靠三个共享包连成一体：
 
@@ -120,9 +125,12 @@ pnpm start
 3. **工作台 → 家**：工作台「更多 ▾ → 写回真实家庭」把当前设计转回真实家庭模型写进同一个文件（设备层原样带回），看板那边盯着文件，**实测 0.4 秒刷新**
 
 ```bash
-pnpm --filter @floorplan/dashboard build:demo   # 构建看板演示站
-pnpm start:agent                               # 起 AI 接入层（默认 7419）
-curl http://127.0.0.1:7419/api/tools           # 17 个工具：9 个设备 + 8 个设计
+pnpm start                                     # 家庭服务：一个端口，三个应用
+curl http://127.0.0.1:3000/api/tools          # 17 个工具：9 个设备 + 8 个设计
+curl http://127.0.0.1:3000/guide               # 给 AI 看的说明文档
+
+pnpm start:studio                             # 只跑工作台（3000）
+pnpm start:agent                              # 只跑 AI 接入层（7419）
 ```
 
 ## 可选：开启 AI 精修（不配也能用）
@@ -169,6 +177,7 @@ Docker 用 `-e`、systemd 用 `Environment=`、WorkBuddy Sites 在发布设置�
 ## 技术栈与架构
 
 - 浏览器端：模块化原生 JavaScript、SVG 2D 编辑器、Three.js r160 3D 场景
+- 统一服务：`apps/house` 一个进程一个端口，按路径把请求分给工作台（`/`）、看板（`/house/`）与 AI 接入层（`/mcp` `/api/<tool>`）；三边认的是**同一个家**（`FLOORPLAN_LIVE_HOME`）
 - 玩法领域层：`packages/design-domain/src/play.mjs`（体检/风格/布置/修复）、`src/photo-plan.mjs`（图片 spec → 户型几何）、`src/photo-vision.mjs`（离线自动识图），都是纯函数，编辑器、服务端 `/api/play`、Skill CLI 三处共用
 - 服务端：Node.js 原生 HTTP API，无运行时依赖；`src/server/vision.mjs` 是可插拔视觉模型代理（MiniMax 预设，本机有凭据自动启用 / 线上默认关闭）
 - REST 新增：`GET /api/vision/status`（公开状态，不含密钥）、`POST /api/vision`（服务端转发图片并解析出 spec）

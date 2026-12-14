@@ -54,6 +54,9 @@
     </div>
     <!-- 第一屏唯一的「炫耀点」：不管当前在 2D 还是 3D，一下就到效果图 -->
     <button class="btn primary quick-shot" id="quickShot" title="直接进入 3D 效果图并收起界面 (C)" data-en-title="Jump into the 3D render, UI hidden (C)">📷 <span data-en="Render">出片</span></button>
+    <!-- 家庭看板入口：只有「家庭服务」把看板挂在 /house/ 时才显示。
+         单独跑工作台时那个地址不存在，按钮就不该出现。 -->
+    <a class="btn chip" id="houseLink" href="/house/" target="_blank" rel="noopener" hidden title="打开家庭看板（实时 3D 家）" data-en-title="Open the live 3D dashboard">🏠 <span data-en="Dashboard">看板</span></a>
     <div class="spacer"></div>
 
     <!-- 低频操作集中到这里：桌面端是一个下拉弹层，窄屏是一个底部上拉的浮层。

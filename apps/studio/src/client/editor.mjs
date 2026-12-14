@@ -26,6 +26,7 @@ import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
 import { fetchLiveHome, importLiveHome, deviceLine, pushLiveHome } from './live-home.mjs';
+import { initHouseLink } from './house-link.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
@@ -1354,6 +1355,10 @@ $('#pushLiveHome').onclick = async () => {
     syncLiveHomeButtons();
   }
 };
+
+/* 顶部「看板」入口：家庭服务把看板挂在 /house/，一键跳过去看同一个家。
+ * 单独跑工作台时那个地址不存在，服务端会说不在这儿，按钮就不出现。 */
+initHouseLink();
 
 /* 户型选择器（「文件 ▾ → 切换户型」）
  * 列表来自 core/plan-registry 的 listPlans()，即内置 + 服务端 JSON + 运行时注册的全部户型。

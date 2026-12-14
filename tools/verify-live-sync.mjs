@@ -1,14 +1,15 @@
 /* ============================================================
  *  verify-live-sync.mjs — 验证「工作台写回真实家庭 → 看板实时刷新」
  *
- *  这条链路跨两个进程、两个页面：
- *    工作台（:3000）改设计 → 写回文件 → agent-server（:7420）监听到文件变了
+ *  这条链路跨两个页面（同一个家庭服务里）：
+ *    工作台改设计 → 写回文件 → 接入层监听到文件变了
  *    → 广播 plan 事件 → 看板页面收到后 reload → 重新拉 /plan.json → 3D 重建
  *
  *  单测只能证明「文件变了」「服务端读到了」，证不了「看板页面真的刷新了」。
  *  所以这里开两个真实页面，一个改一个看。
  *
- *   node tools/verify-live-sync.mjs
+ *   node tools/verify-live-sync.mjs                       # 家庭服务 :3000
+ *   node tools/verify-live-sync.mjs --base http://127.0.0.1:3100
  *   node tools/verify-live-sync.mjs --studio http://127.0.0.1:3000/ --dash http://127.0.0.1:7420/
  * ============================================================ */
 
@@ -22,8 +23,10 @@ const arg = (name, fallback) => {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 };
 
-const STUDIO = arg('studio', 'http://127.0.0.1:3000/');
-const DASH = arg('dash', 'http://127.0.0.1:7420/');
+/* 家庭服务里工作台在根、看板在 /house/；分开跑的老服务还能用 --studio/--dash 单独指 */
+const BASE = arg('base', 'http://127.0.0.1:3000');
+const STUDIO = arg('studio', `${BASE}/`);
+const DASH = arg('dash', `${BASE}/house/`);
 const PORT = Number(arg('port', 9347));
 const SHOT = arg('shot', null);
 const DROP = Number(arg('drop', 3));        // 删几件家具：删得够多才看得出差别

@@ -54,7 +54,8 @@ function parseArgs(argv) {
   }
   return out;
 }
-const args = parseArgs(process.argv.slice(2));
+/* 这些在「家庭服务」里会被 createAgentApp() 覆盖（同一个进程里跑工作台 + 看板 + AI 接入层） */
+let args = parseArgs(process.argv.slice(2));
 if (args.help) {
   const header = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8')
     .replace(/^#!.*\n/, '')
@@ -64,7 +65,7 @@ if (args.help) {
   console.log(header);
   process.exit(0);
 }
-const PERMISSIONS = { control: args.control, edit: args.edit };
+let PERMISSIONS = { control: args.control, edit: args.edit };
 
 // 端口可能是 0（让系统挑一个空闲的），真实地址在 listen 之后才知道
 let BASE = `http://${args.host}:${args.port}`;
@@ -173,13 +174,23 @@ async function seedPlan() {
   }
 }
 
-/* ---------- 设备状态（落在 localStorage 垫片里，定期存盘） ---------- */
+/* ---------- 设备状态（落在 localStorage 垫片里，定期存盘） ----------
+ *
+ * 状态文件跟着户型文件走：同一个目录下的 state.json。
+ * ⚠️ 路径不能在模块顶层算 —— 顶层只知道默认路径，等「家庭服务」把真实路径
+ * 传进来时已经晚了，状态会读错文件。所以改成函数，用的时候现算。 */
 
-const stateFile = path.join(path.dirname(args.plan), 'state.json');
-try {
-  const saved = await fsp.readFile(stateFile, 'utf8');
-  memory.set(STATE_KEY, saved);
-} catch { /* 没有就从头开始 */ }
+function stateFilePath() {
+  return path.join(path.dirname(args.plan), 'state.json');
+}
+
+/** 把上次存下来的设备状态读回垫片（没有就从头开始） */
+async function loadStateFile() {
+  try {
+    const saved = await fsp.readFile(stateFilePath(), 'utf8');
+    memory.set(STATE_KEY, saved);
+  } catch { /* 没有就从头开始 */ }
+}
 
 /* ---------- Agent 宿主 ---------- */
 
@@ -225,13 +236,16 @@ function askPageToRender(room) {
   });
 }
 
-// 户型文件准备好之后才建 agent：render 用到的 pendingRenders 必须已经就位
-try {
+/* 户型文件准备好之后才建 agent：render 用到的 pendingRenders 必须已经就位。
+ * 放在 createAgentApp() 里：直接 `node server.mjs` 时它会调一次，
+ * 被「家庭服务」import 时则由那边决定什么时候起。
+ * 失败就往上抛：独立运行时由 CLI 兜住（打印人话 + 退出码），
+ * 被内嵌时不能 process.exit —— 那会把整个家庭服务一起带走。 */
+async function startAgent() {
   await seedPlan();
   await loadHome();
-} catch (e) {
-  console.error(`\n  起不来：${e.message}\n`);
-  process.exit(2);
+  await loadStateFile();
+  watchPlanFile();
 }
 
 /* ---------- 户型文件被外部改了 → 重新载入并广播 ----------
@@ -247,6 +261,7 @@ try {
  *     不跳过就会让页面收到两遍同样的户型。
  */
 let reloadTimer = null;
+let planWatcher = null;
 
 async function reloadFromDisk() {
   try {
@@ -272,11 +287,11 @@ function watchPlanFile() {
     });
     watcher.unref?.();
     watcher.on('error', () => { /* 目录没了就算了，服务本身还能用 */ });
+    planWatcher = watcher;
   } catch (e) {
     console.log('  · 监听户型文件失败（外部改动不会自动同步）：', e.message);
   }
 }
-watchPlanFile();
 
 function deviceState() {
   const s = home.store.state;
@@ -284,16 +299,20 @@ function deviceState() {
 }
 
 let lastStateJson = '';
-const stateTimer = setInterval(() => {
-  // 设备状态存盘 + 推给页面
-  const json = memory.get(STATE_KEY);
-  if (json !== undefined) {
-    try { fs.writeFileSync(stateFile, json, 'utf8'); } catch { /* 忽略 */ }
-  }
-  const now = JSON.stringify(deviceState());
-  if (now !== lastStateJson) { lastStateJson = now; broadcast({ type: 'state', state: deviceState() }); }
-}, 2000);
-stateTimer.unref?.();
+let stateTimer = null;
+function startStateTimer() {
+  if (stateTimer) return;
+  stateTimer = setInterval(() => {
+    // 设备状态存盘 + 推给页面
+    const json = memory.get(STATE_KEY);
+    if (json !== undefined) {
+      try { fs.writeFileSync(stateFilePath(), json, 'utf8'); } catch { /* 忽略 */ }
+    }
+    const now = JSON.stringify(deviceState());
+    if (now !== lastStateJson) { lastStateJson = now; broadcast({ type: 'state', state: deviceState() }); }
+  }, 2000);
+  stateTimer.unref?.();
+}
 
 /* ---------- 工具清单（设备工具 + 设计工具） ---------- */
 
@@ -482,7 +501,11 @@ async function mcpDispatch(body) {
 
 /* ---------- 主处理 ---------- */
 
-const server = http.createServer(async (req, res) => {
+/** 看板的静态站在「家庭服务」里挂在 /house/ 下（动态端点仍在根，因为看板页面
+ *  用的是绝对路径 fetch('/plan.json') / EventSource('/events')）。 */
+let staticPrefix = '';
+
+const handler = async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   const p = url.pathname;
   const base = BASE;
@@ -606,36 +629,105 @@ const server = http.createServer(async (req, res) => {
     }
 
     /* --- 静态站 --- */
+    if (staticPrefix && (p === staticPrefix || p.startsWith(`${staticPrefix}/`))) {
+      const rest = p.slice(staticPrefix.length) || '/';
+      return serveStatic(req, res, rest);
+    }
     return serveStatic(req, res, p);
   } catch (e) {
     console.error(e);
     return sendJson(res, 500, { error: e.message });
   }
-});
+};
 
-/* ---------- 启动 ---------- */
+/* ---------- 组装成一个可复用的应用 ---------- */
 
-if (!fs.existsSync(args.site)) {
-  console.error(`静态站不存在：${args.site}\n先跑一次：cd web && npm run build:demo`);
-  process.exit(1);
+/**
+ * 造出「AI 接入层 + 看板静态站」这一半。
+ *
+ * 为什么拆出来：工作台（apps/studio）要把看板和这 17 个工具**收进同一个端口**，
+ * 让整个家只跑一个服务。拆成函数，两个应用就能在同一个进程里各管一段路由。
+ *
+ * @param plan  户型文件（写回与读取都以它为准）
+ * @param site  看板静态站目录（dist-demo）
+ * @param staticPrefix  看板挂在哪个前缀下（'' = 根，独立运行时用它）
+ */
+export async function createAgentApp({ plan, site, staticPrefix: prefix = '', host, port, control, edit } = {}) {
+  /* 只覆盖给了值的字段：命令行解析出来的 --port 0（让系统挑端口）不能被默认值顶掉 */
+  args = { ...args, plan: plan ?? args.plan, site: site ?? args.site };
+  if (host !== undefined) args.host = host;
+  if (port !== undefined) args.port = port;
+  if (control !== undefined) args.control = control;
+  if (edit !== undefined) args.edit = edit;
+  PERMISSIONS = { control: args.control, edit: args.edit };
+  BASE = `http://${args.host}:${args.port}`;
+  staticPrefix = prefix;
+
+  if (!fs.existsSync(args.site)) {
+    throw new Error(`静态站不存在：${args.site}\n先跑一次：pnpm --filter @floorplan/dashboard build:demo`);
+  }
+
+  await startAgent();
+  startStateTimer();
+
+  const server = http.createServer(handler);
+  return {
+    server,
+    handler,
+    /** 供「家庭服务」判断某个请求归不归这一半管 */
+    owns: (pathname) => pathname === '/plan.json' || pathname === '/plan/reset'
+      || pathname === '/events' || pathname === '/render-result' || pathname === '/state'
+      || pathname === '/mcp' || pathname === '/guide' || pathname === '/guide.md'
+      || pathname === '/instructions' || pathname === '/openapi.json'
+      || pathname.startsWith('/do/')
+      || pathname === '/api/tools'
+      || (pathname.startsWith('/api/') && TOOL_NAMES.has(pathname.slice('/api/'.length)))
+      || (prefix && (pathname === prefix || pathname.startsWith(`${prefix}/`))),
+    close: () => {
+      clearInterval(stateTimer); stateTimer = null;
+      /* 监听器也要关：Windows 上盯着一个被删掉的目录，那个读请求永远不返回，
+         进程就再也退不出去了（测试里表现为「跑完不结束」）。 */
+      try { planWatcher?.close(); } catch { /* 已经关了 */ }
+      planWatcher = null;
+    },
+  };
 }
 
-server.listen(args.port, args.host, () => {
-  BASE = `http://${args.host}:${server.address().port}`;
-  const base = BASE;
-  console.log('');
-  console.log('  House 3D · 独立版 AI 接入层');
-  console.log('  ─────────────────────────────────────────────');
-  console.log(`  站点     ${base}/`);
-  console.log(`  户型文件 ${args.plan}`);
-  console.log('');
-  console.log(`  MCP      ${base}/mcp        (Claude / ChatGPT / Cursor)`);
-  console.log(`  HTTP     POST ${base}/api/<tool>`);
-  console.log(`  工具清单 GET  ${base}/api/tools`);
-  console.log(`  说明文档 GET  ${base}/guide`);
-  console.log('');
-  console.log(`  权限：改户型 ${PERMISSIONS.edit ? '开' : '关'} · 开关设备 ${PERMISSIONS.control ? '开' : '关'}`);
-  console.log('  Ctrl+C 停止');
-  console.log('');
-  console.log(`LISTENING ${base}`);   // 给脚本读：端口可能是 0（系统挑的）
-});
+/** 工具名清单：给「家庭服务」分流用（studio 也有 /api/*，靠名单区分） */
+const TOOL_NAMES = new Set([
+  'get_home', 'set_lights', 'set_air_conditioners', 'activate_scene',
+  'get_floor_plan', 'edit_floor_plan', 'replace_floor_plan', 'undo_floor_plan_edit', 'render_home',
+  'design_inspect', 'design_autolayout', 'design_fix', 'design_style',
+  'design_schemes', 'design_quote', 'design_shot_prompt', 'design_styles',
+]);
+
+/* ---------- 独立启动（CLI） ---------- */
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let app;
+  try {
+    app = await createAgentApp({});
+  } catch (e) {
+    console.error(`\n  起不来：${e.message}\n`);
+    process.exit(2);
+  }
+  app.server.listen(args.port, args.host, () => {
+    BASE = `http://${args.host}:${app.server.address().port}`;
+    const base = BASE;
+    console.log('');
+    console.log('  House 3D · 独立版 AI 接入层');
+    console.log('  ─────────────────────────────────────────────');
+    console.log(`  站点     ${base}/`);
+    console.log(`  户型文件 ${args.plan}`);
+    console.log('');
+    console.log(`  MCP      ${base}/mcp        (Claude / ChatGPT / Cursor)`);
+    console.log(`  HTTP     POST ${base}/api/<tool>`);
+    console.log(`  工具清单 GET  ${base}/api/tools`);
+    console.log(`  说明文档 GET  ${base}/guide`);
+    console.log('');
+    console.log(`  权限：改户型 ${PERMISSIONS.edit ? '开' : '关'} · 开关设备 ${PERMISSIONS.control ? '开' : '关'}`);
+    console.log('  Ctrl+C 停止');
+    console.log('');
+    console.log(`LISTENING ${base}`);   // 给脚本读：端口可能是 0（系统挑的）
+  });
+}

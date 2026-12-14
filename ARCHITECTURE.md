@@ -5,6 +5,9 @@ The repository uses a pnpm workspace and separates the runnable studio from shar
 ## Layout
 
 ```
+apps/house/                       @floorplan/house — the family service: one process, one port
+  server.mjs                      routes one HTTP server to studio / dashboard / agent-server
+  test/                           9 tests
 apps/studio/                    @floorplan/studio — the runnable app
   index.html                    document shell (header / drawers / stage / dock)
   .env.example                  optional VLM env template for `pnpm start:env`
@@ -39,7 +42,7 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               257 tests
+  test/*.test.mjs               262 tests
 apps/dashboard/                 @floorplan/dashboard — the family dashboard (was House 3D for Home Assistant)
   src/config.js                 live-home schema: rooms / openings / furniture / devices
   src/three/                    the live 3D home: world / furniture / lights / cameras
@@ -139,6 +142,37 @@ Three flows tie the apps together:
    0.4 s from the click to the new furniture count on screen. The button stays grey
    unless the imported real home is the plan being edited: overwriting someone's home
    with an unrelated layout should not be one stray click away.
+
+## One home, one port
+
+Running the three apps meant three terminals, three addresses and a rule about which
+one to restart after a change. `apps/house` removes that: **one process, one port**,
+with the three apps behind it.
+
+| path | owner | why there |
+|---|---|---|
+| `/` and the studio's own `/api/*` | `apps/studio` | the workbench page and its endpoints |
+| `/house/*` | `apps/dashboard` (served by the agent app) | the dashboard's assets are relative, so it works under any prefix |
+| `/plan.json`, `/events`, `/render-result`, `/plan/reset`, `/state`, `/mcp`, `/guide`, `/instructions`, `/openapi.json`, `/do/*`, `/api/tools`, `/api/<tool>` | `apps/agent-server` | the dashboard page uses **absolute** paths — `fetch('/plan.json')`, `EventSource('/events')` — so the dynamic endpoints have to stay at the root |
+
+The split is decided by `agent.owns(pathname)`: the agent app claims its own paths and
+the `/house/` prefix, everything else falls through to the studio handler. The two
+`/api/*` families do not overlap — the agent only answers for the 17 tool names.
+
+Both halves must point at **one** home file. The service sets `FLOORPLAN_LIVE_HOME`
+to the file it manages, so the studio (which reads the real home through that
+variable) and the agent (which owns the file) can never disagree about which home is
+being edited.
+
+Two seams are worth knowing when working on this:
+
+- `createAppHandler()` in the studio and `createAgentApp()` in the agent-server both
+  hand back a plain request handler, so the family service can route instead of
+  proxying. Neither app needs to know it is embedded — but the agent app must not
+  `process.exit()` when it fails to start: that would take the whole service down.
+- `createAgentApp()` only overrides the fields it is given. A default of `port: 7419`
+  would overwrite the `--port 0` parsed from the command line, and the test server
+  would collide with a real one.
 
 ## Integration boundaries
 

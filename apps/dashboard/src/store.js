@@ -340,7 +340,7 @@ export function createStore(config) {
 
   // Without real sensors the room temperature is simulated: it drifts towards the
   // set-point while an AC runs and back towards the outdoor-ish ambient when it is off.
-  setInterval(() => {
+  const drift = setInterval(() => {
     let any = false;
     for (const [id, a] of Object.entries(state.acs)) {
       const cfg = acCfg.get(id);
@@ -353,6 +353,9 @@ export function createStore(config) {
     }
     if (any) { for (const fn of listeners) fn({ type: 'tick' }); persist(); }
   }, 3000);
+  /* Node 里（Agent 接入层、家庭服务都在 Node 里用这个 store）别让这个定时器吊住进程：
+     浏览器里 setInterval 返回数字，没有 unref，?. 直接跳过。 */
+  drift?.unref?.();
 
   return store;
 }

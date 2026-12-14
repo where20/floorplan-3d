@@ -1,0 +1,16 @@
+{
+  "name": "@floorplan/house",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "家庭服务：一个进程一个端口，工作台 + 家庭看板 + AI 接入层",
+  "dependencies": {
+    "@floorplan/agent-server": "workspace:*",
+    "@floorplan/studio": "workspace:*"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "check": "node --check server.mjs && node --check test/server.test.mjs"
+  }
+}

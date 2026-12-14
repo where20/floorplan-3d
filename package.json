@@ -5,13 +5,16 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "pnpm --filter @floorplan/studio dev",
-    "start": "pnpm --filter @floorplan/studio start",
+    "start": "pnpm build:house && pnpm --filter @floorplan/house start",
+    "start:house": "pnpm --filter @floorplan/house start",
+    "start:studio": "pnpm --filter @floorplan/studio start",
     "start:local": "node scripts/start-local-ai.mjs",
     "start:env": "pnpm --filter @floorplan/studio start:env",
     "dev:dashboard": "pnpm --filter @floorplan/dashboard dev",
     "start:agent": "pnpm --filter @floorplan/agent-server start",
+    "build:house": "pnpm --filter @floorplan/dashboard build:demo",
     "build:dashboard": "pnpm --filter @floorplan/dashboard build",
-    "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs",
+    "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs && node --check tools/verify-live-sync.mjs && node --check tools/probe-house.mjs",
     "test": "pnpm -r test"
   }
 }

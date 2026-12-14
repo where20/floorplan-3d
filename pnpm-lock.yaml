@@ -36,6 +36,15 @@ importers:
         specifier: ^6.3.5
         version: 6.4.6
 
+  apps/house:
+    dependencies:
+      '@floorplan/agent-server':
+        specifier: workspace:*
+        version: link:../agent-server
+      '@floorplan/studio':
+        specifier: workspace:*
+        version: link:../studio
+
   apps/studio:
     dependencies:
       '@floorplan/design-domain':
