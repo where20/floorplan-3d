@@ -187,7 +187,19 @@ pnpm start:agent                                # 只跑 AI 接入层 http://127
 node tools/probe-house.mjs http://127.0.0.1:3000   # 路由探针：每个路径归谁管
 node tools/verify-live-sync.mjs --base http://127.0.0.1:3000   # 双页面验证：工作台写回 → 看板刷新
 node tools/verify-auto-sync.mjs --base http://127.0.0.1:3000   # 双页面验证：开关打开 → 改动自动推到看板
+
+git push github master:main     # 同步到 GitHub；Actions 顺手重建并发布在线演示站
 ```
+
+## 在线演示站
+
+`https://where20.github.io/house-3d/` —— 看板演示站（真 3D 的家，灯 / 空调 / 场景都能点）。
+
+- 工作流：`.github/workflows/pages.yml`（推 `main` → 跑全仓库单测 → 构建 `apps/dashboard/dist-demo` → 发 Pages）
+- 演示站的资源是相对路径（`base: './'`），放在仓库子路径下也能跑
+- 看板页面里 `fetch('/plan.json')` 这类**绝对路径**在 Pages 上会 404 —— 它有兜底：
+  读不到就退回同目录的 `plans/demo.json`，所以线上是纯演示模式（没有服务端，也就没有设备与写入）
+- 设计工作台需要服务端，Pages 跑不了，只能本地 `pnpm start`
 
 ## 相关文档
 

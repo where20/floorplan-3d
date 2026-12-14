@@ -4,6 +4,9 @@
 
 可持续迭代的全栈户型装修设计工作台：在 2D 平面图上摆放家具、拆改墙体、测量尺寸，一键切换到 Three.js 3D 场景；服务端可保存多套方案，设计挑战系统会按预算、完整度和结构改造程度实时评分。
 
+**▶ 在线体验：<https://where20.github.io/house-3d/>** —— 浏览器里直接玩这个家：灯、空调、场景都能点，不用装任何东西（推代码上去，网站自动更新）。
+本仓库还包含**设计工作台**（2D/3D 装修设计），它要跑服务端，在线跑不了 —— 本地 `pnpm start` 一个端口就能用。
+
 ## 功能
 
 **2D 平面布置**
@@ -96,6 +99,16 @@ pnpm start
 ```
 
 一条命令，三个应用，一个端口。不用再开三个终端、记三个地址。
+
+### 同步到 GitHub 与在线演示
+
+```bash
+git push github master:main   # 同步代码；GitHub Actions 会顺手重建并发布在线演示站
+```
+
+`master` 是自建 Gitea 的主线，`github` 是 GitHub 上的公开仓库（`master:main` 是因为 GitHub 的默认分支叫 `main`）。推上去 → CI 跑全仓库单测 → 重建演示站 → Pages 发布，**网站跟着代码一起更新**，不用手动。
+
+在线演示站：<https://where20.github.io/house-3d/>
 
 开发模式使用 `pnpm dev`，语法检查使用 `pnpm check`，测试使用 `pnpm test`。直接打开 `apps/studio/index.html` 仍可使用核心编辑器和离线挑战，但云端方案库需要服务端。
 

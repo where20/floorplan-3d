@@ -4,6 +4,9 @@
 
 A maintainable full-stack interior design studio: edit a 2D floor plan, switch to a Three.js 3D walkthrough, save multiple projects on the server, and play goal-based design challenges scored by budget, completeness, and structural restraint.
 
+**▶ Live demo: <https://where20.github.io/house-3d/>** — play the home right in the browser: tap the lamps, air conditioners and scenes, nothing to install (the site rebuilds whenever the code is pushed).
+This repository also contains the **design workbench** (2D/3D interior design). It needs a server, so it cannot run on a static host — `pnpm start` gives you the whole thing on one port locally.
+
 ## Features
 
 **2D Floor Plan**
@@ -95,6 +98,16 @@ pnpm start
 ```
 
 One command, three apps, one port — no more three terminals and three addresses.
+
+### Syncing to GitHub and the live demo
+
+```bash
+git push github master:main   # sync the code; GitHub Actions rebuilds and publishes the live demo
+```
+
+`master` is the main line on the self-hosted Gitea, `github` is the public repository on GitHub (`master:main` because GitHub's default branch is called `main`). A push makes CI run the whole test suite, rebuild the demo site and publish it to Pages — **the site updates with the code**, no manual step.
+
+Live demo: <https://where20.github.io/house-3d/>
 
 Use `pnpm dev` during development, `pnpm check` for syntax checks, and `pnpm test` for tests. Opening `apps/studio/index.html` directly still provides the core editor and offline challenge fallback, while the project library requires the server.
 
