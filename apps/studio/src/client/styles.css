@@ -157,6 +157,10 @@ main.animating #hint3d{opacity:0}
 .menu-pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;min-width:150px;background:#fff;
   border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:0 10px 30px rgba(40,30,20,.14);z-index:20;animation:fadeIn .2s ease}
 .menu-pop .btn{text-align:left}
+/* 自动同步开关（更多 ▾ → 文件） */
+.sync-row{display:flex;align-items:center;gap:7px;padding:6px 2px 2px;font-size:12px;cursor:pointer}
+.sync-row input{accent-color:var(--accent);width:14px;height:14px;flex:0 0 auto}
+#autoSyncStatus{display:block;padding:0 2px 2px;font-size:11px;min-height:1em}
 .range span{font-variant-numeric:tabular-nums;color:var(--ink)}
 /* ---------- 选中后的浮动工具条 ---------- */
 #fab{position:absolute;left:50%;bottom:16px;transform:translate(-50%,12px);display:flex;align-items:center;gap:4px;padding:5px;

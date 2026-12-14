@@ -27,6 +27,7 @@ import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
 import { fetchLiveHome, importLiveHome, deviceLine, pushLiveHome } from './live-home.mjs';
 import { initHouseLink } from './house-link.mjs';
+import { createAutoSync, readAutoSyncFlag, writeAutoSyncFlag } from './auto-sync.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
@@ -92,8 +93,38 @@ const syncState = () => {
 const save = () => store.persist();
 const snap = () => store.snapshot();
 
-function mutate(fn){ store.mutate(fn); syncState(); renderAll(); }
-function commit(before){ store.commit(before); syncState(); }
+/* ---------- 哪个户型是「真家」 ----------
+ * 导入真实家庭时，户型 id 是现算的：第一次叫 live-home，再导入一次就成
+ * live-home-2（因为 live-home 已经被占着）。所以**不能**拿 id 等于
+ * 'live-home' 当判据 —— 导入两次以后「写回真实家庭」就会永远置灰。
+ * 这里记住「上一次导入拿到的那个 id」，写回与自动同步都以它为准。
+ * 记在本地：刷新页面后仍然认得出这份设计是从真家来的。 */
+const LIVE_PLAN_KEY = 'house3d:live-plan:v1';
+let livePlanIdCurrent = (() => { try { return localStorage.getItem(LIVE_PLAN_KEY); } catch { return null; } })();
+function markLivePlan(id) {
+  livePlanIdCurrent = id || null;
+  try {
+    if (id) localStorage.setItem(LIVE_PLAN_KEY, id);
+    else localStorage.removeItem(LIVE_PLAN_KEY);
+  } catch { /* 存不住就只活这一页 */ }
+}
+/** 当前这份设计是不是从真实家庭导入来的 */
+const isLivePlan = () => Boolean(livePlanIdCurrent) && plan.id === livePlanIdCurrent;
+
+/* ---------- 自动同步到看板 ----------
+ * 开了以后每次改动都直接写回真实家庭，看板那边实时跟着动（实测 0.4 秒）。
+ * 默认关着：随手拖一下家具就把真的家改了，这种事不能默认发生。
+ * 只有当前打开的是导入的真实家庭时才推 —— 推别的户型等于覆盖真家。 */
+const autoSync = createAutoSync({
+  push: ({ plan: p, state: s }) => pushLiveHome({ plan: p, state: s }),
+  getPlan: () => plan,
+  getState: () => state,
+  isLivePlan: () => isLivePlan(),
+  onStatus: (s) => syncAutoSyncUI(s),
+});
+
+function mutate(fn){ store.mutate(fn); syncState(); renderAll(); autoSync.changed(); }
+function commit(before){ store.commit(before); syncState(); autoSync.changed(); }
 function replace(next){
   if (next.architecture?.base && next.architecture.planId !== basePlan.id) {
     if (!listPlans().some(p=>p.id===next.architecture.planId)) upsertPlan(next.architecture.base);
@@ -101,11 +132,11 @@ function replace(next){
     store.setPlan({ defaultState:basePlan.defaultState, fixState:basePlan.fixState });
     viewCtl.setBounds(basePlan.bounds);
   }
-  store.replace(next); syncState();
+  store.replace(next); syncState(); autoSync.changed();
 }
 
-function undo(){ if (!store.canUndo()) return toast(tr('没有可撤销的操作', 'Nothing to undo')); store.undo(); syncState(); validateSel(); renderAll(); }
-function redo(){ if (!store.canRedo()) return; store.redo(); syncState(); validateSel(); renderAll(); }
+function undo(){ if (!store.canUndo()) return toast(tr('没有可撤销的操作', 'Nothing to undo')); store.undo(); syncState(); validateSel(); renderAll(); autoSync.changed(); }
+function redo(){ if (!store.canRedo()) return; store.redo(); syncState(); validateSel(); renderAll(); autoSync.changed(); }
 
 function validateSel(){ if (ui.sel?.kind==='furn' && !getF(ui.sel.id)) ui.sel = null; }
 const getF = id => state.furniture.find(f => f.id === id);
@@ -152,6 +183,7 @@ function switchPlan(id, { force = false } = {}){
   toast(tr(`已切换到「${next.meta.name}」`, `Switched to "${next.meta.name}"`));
   syncPlanPicker();
   syncLiveHomeButtons();
+  autoSync.refresh();      // 换户型后自动同步的状态要说清楚（不是真家就不推）
   return true;
 }
 
@@ -1309,7 +1341,8 @@ $('#importLiveHome').onclick = async () => {
       replace,
       isTaken: (x) => listPlans().some(p => p.id === x),
     });
-    ui.sel = null; renderAll(); syncPlanPicker(); syncLiveHomeButtons();
+    markLivePlan(id);                 // 这一份就是「真家」：写回与自动同步都认它
+    ui.sel = null; renderAll(); syncPlanPicker(); syncLiveHomeButtons(); autoSync.refresh();
     const devices = deviceLine(payload.devices);
     toast(tr(
       `已导入真实家庭「${payload.summary?.name || ''}」：${summary?.rooms ?? 0} 房 · ${summary?.furniture ?? 0} 件家具`
@@ -1332,7 +1365,7 @@ $('#importLiveHome').onclick = async () => {
 function syncLiveHomeButtons() {
   const btn = $('#pushLiveHome');
   if (!btn) return;
-  const isLive = plan.id === 'live-home';
+  const isLive = isLivePlan();
   btn.disabled = !isLive;
   btn.title = isLive
     ? tr('把当前设计写回真实家庭，看板会立刻刷新', 'Write this design back to the real home; the dashboard refreshes')
@@ -1359,6 +1392,42 @@ $('#pushLiveHome').onclick = async () => {
 /* 顶部「看板」入口：家庭服务把看板挂在 /house/，一键跳过去看同一个家。
  * 单独跑工作台时那个地址不存在，服务端会说不在这儿，按钮就不出现。 */
 initHouseLink();
+
+/* ---------- 自动同步开关（更多 ▾ → 文件） ----------
+ * 打开后：工作台里每次改动都写回真实家庭，看板实时跟着动；
+ * 关闭时：改动只留在工作台，等你点「写回真实家庭」才推。 */
+function syncAutoSyncUI(s) {
+  const box = $('#autoSyncLive');
+  const label = $('#autoSyncStatus');
+  if (!box || !label) return;
+  box.checked = Boolean(s.enabled);
+  if (!s.enabled) {
+    label.textContent = tr('关着：改动不会推给看板', 'Off: changes stay in the workbench');
+  } else if (!s.live) {
+    label.textContent = tr('仅在「导入真实家庭」后生效', 'Only after importing the real home');
+  } else if (s.lastError) {
+    label.textContent = tr(`同步失败：${s.lastError}`, `Sync failed: ${s.lastError}`);
+  } else if (s.running || s.pending) {
+    label.textContent = tr('同步中…', 'Syncing…');
+  } else {
+    label.textContent = tr('已同步到看板', 'Synced to the dashboard');
+  }
+}
+
+$('#autoSyncLive').onchange = (e) => {
+  const on = Boolean(e.target.checked);
+  writeAutoSyncFlag(on);
+  if (on) {
+    autoSync.enable();
+    toast(tr('已开启自动同步：改动会直接写回真实家庭', 'Auto-sync on: changes go straight to the real home'));
+  } else {
+    autoSync.disable();
+    toast(tr('已关闭自动同步', 'Auto-sync off'));
+  }
+};
+
+/* 开关记在本地，刷新还在 */
+if (readAutoSyncFlag()) autoSync.enable(); else autoSync.disable();
 
 /* 户型选择器（「文件 ▾ → 切换户型」）
  * 列表来自 core/plan-registry 的 listPlans()，即内置 + 服务端 JSON + 运行时注册的全部户型。

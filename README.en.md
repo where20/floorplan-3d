@@ -121,7 +121,7 @@ Three flows connect the apps:
 
 1. **Agent → home**: `design_autolayout` over MCP rewrites the plan file, an open dashboard page updates over SSE, and `undo_floor_plan_edit` puts it back
 2. **Home → workbench**: `GET /api/live-home` reads the dashboard's home (with the live state of its lights and air conditioners); "More ▾ → Import the real home" opens it
-3. **Workbench → home**: "More ▾ → Write back to the real home" converts the design back into the live-home schema and writes it into the same file (the device layer comes back untouched); the dashboard watches that file and refreshes itself — **measured at 0.4 s**
+3. **Workbench → home**: "More ▾ → Write back to the real home" converts the design back into the live-home schema and writes it into the same file (the device layer comes back untouched); the dashboard watches that file and refreshes itself — **measured at 0.4 s**. If you would rather not click, switch on "Auto-sync changes to the dashboard" in the same menu: every change is written back on its own (off by default, and it only acts on the imported real home)
 
 ```bash
 pnpm start                                     # the family service: one port, three apps

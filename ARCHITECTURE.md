@@ -42,7 +42,7 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               262 tests
+  test/*.test.mjs               271 tests
 apps/dashboard/                 @floorplan/dashboard — the family dashboard (was House 3D for Home Assistant)
   src/config.js                 live-home schema: rooms / openings / furniture / devices
   src/three/                    the live 3D home: world / furniture / lights / cameras
@@ -142,6 +142,18 @@ Three flows tie the apps together:
    0.4 s from the click to the new furniture count on screen. The button stays grey
    unless the imported real home is the plan being edited: overwriting someone's home
    with an unrelated layout should not be one stray click away.
+
+The same menu carries an **auto-sync** switch. Turned on, every committed change is
+written back to the real home on its own (debounced 0.6 s, so a drag is one write);
+turned off — the default — nothing leaves the workbench until you press the button.
+It refuses to push unless the plan on screen is the imported real home, because
+pushing any other layout would overwrite it.
+
+One trap worth naming: the id of the imported plan is generated on the fly
+(`live-home`, then `live-home-2` for the second import). Testing `plan.id ===
+'live-home'` therefore greys out the write-back button after the second import.
+The studio remembers the id the last import produced instead (`markLivePlan()`), and
+both the write-back button and the auto-sync switch ask that question.
 
 ## One home, one port
 

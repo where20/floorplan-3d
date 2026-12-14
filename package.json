@@ -14,7 +14,7 @@
     "start:agent": "pnpm --filter @floorplan/agent-server start",
     "build:house": "pnpm --filter @floorplan/dashboard build:demo",
     "build:dashboard": "pnpm --filter @floorplan/dashboard build",
-    "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs && node --check tools/verify-live-sync.mjs && node --check tools/probe-house.mjs",
+    "check": "pnpm -r check && node --check skills/floorplan-studio/scripts/play.mjs && node --check scripts/start-local-ai.mjs && node --check tools/verify-live-sync.mjs && node --check tools/verify-auto-sync.mjs && node --check tools/probe-house.mjs",
     "test": "pnpm -r test"
   }
 }

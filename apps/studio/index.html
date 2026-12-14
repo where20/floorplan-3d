@@ -103,6 +103,10 @@
         <div class="sheet-sec">
           <small class="muted" data-en="File">文件</small>
           <div class="menu-sec"><small class="muted" data-en="Switch plan">切换户型</small><div id="planPicker"></div><button class="btn" id="importLiveHome" data-en="Import the real home">导入真实家庭</button><button class="btn" id="pushLiveHome" data-en="Write back to the real home">写回真实家庭</button></div>
+          <!-- 自动同步：开了以后每次改动都直接写回真实家庭，看板实时跟着动。
+               默认关着 —— 免得随手拖一下家具就把真的家改了。 -->
+          <label class="sync-row"><input type="checkbox" id="autoSyncLive"><span data-en="Auto-sync changes to the dashboard">改动自动同步到看板</span></label>
+          <small class="muted" id="autoSyncStatus"></small>
           <div class="grp sheet-row">
             <button class="btn" id="exportPng" data-en="Export image">导出图片</button>
             <button class="btn" id="exportJson" data-en="Export plan JSON">导出方案 JSON</button>

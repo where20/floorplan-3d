@@ -57,6 +57,7 @@ packages/agent-core      设计规则工具层（把规则包成 AI 能调用的
 | 改统一服务（端口 / 路由 / 启动） | `apps/house/server.mjs`（`createHouseServer()` + 路由分流） |
 | 工作台读真实家庭 | `apps/studio/src/server/live-home.mjs`（服务端换算）+ `src/client/live-home.mjs`（浏览器侧导入） |
 | 工作台写回真实家庭 | `apps/studio/src/server/live-home.mjs` 的 `writeLiveHome()`（designToLive + 原子写）+ `src/client/live-home.mjs` 的 `pushLiveHome()` |
+| 改动自动同步到看板 | `apps/studio/src/client/auto-sync.mjs`（防抖 + 只在真家时推）+ `index.html` 的 `#autoSyncLive` 开关 |
 
 ## 稳定边界（不要打破）
 
@@ -167,13 +168,16 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
     不 unref 的话光开一个 store 就吊住进程（浏览器里 `setInterval` 返回数字，用 `?.unref?.()` 兼容两边）。
 40. **`fs.watch` 盯着一个被删掉的目录，进程永远退不出**（Windows 上那个读请求不返回）：
     关闭服务时必须 `watcher.close()`，否则测试跑完卡住不结束。
+41. **「导入真实家庭」的户型 id 是现算的**（第一次 `live-home`，再导入一次 `live-home-2`）：
+    拿 `plan.id === 'live-home'` 当判据，导入两次以后「写回真实家庭」就会永远置灰。
+    要记住上次导入拿到的那个 id（`markLivePlan()`），写回与自动同步都以它为准。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # 家庭服务：工作台 + 看板 + MCP，一个端口 http://127.0.0.1:3000
-pnpm test           # 477 条，纯函数为主，Node 直跑
+pnpm test           # 486 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
 
 pnpm --filter @floorplan/dashboard build:demo   # 构建看板演示站（pnpm start 会自动先构建）
@@ -182,6 +186,7 @@ pnpm start:agent                                # 只跑 AI 接入层 http://127
 
 node tools/probe-house.mjs http://127.0.0.1:3000   # 路由探针：每个路径归谁管
 node tools/verify-live-sync.mjs --base http://127.0.0.1:3000   # 双页面验证：工作台写回 → 看板刷新
+node tools/verify-auto-sync.mjs --base http://127.0.0.1:3000   # 双页面验证：开关打开 → 改动自动推到看板
 ```
 
 ## 相关文档
