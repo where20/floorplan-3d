@@ -4,6 +4,8 @@
 // Every state is generated from the demo plan's own entity links; service calls change them.
 // The plan the editor saves stays in this browser (localStorage).
 
+import { isStaticHost } from './static-host.mjs';
+
 const STORE_KEY = 'house3d-demo-store';
 const el = document.querySelector('home-assistant');
 const frame = document.querySelector('iframe');
@@ -24,7 +26,13 @@ let serverPlan = null;        // 服务端那份户型
 let lastPush = '';            // 刚推上去的那份，用来认出"自己改的"、不用重载
 const itemEntity = new Map();  // 户型物件 id -> HA 实体 id（灯、插座、空调…）
 
+/* 静态托管上没有服务端，别去试 /plan.json：
+   那是**绝对路径**，在 Pages 的子路径下必然 404，还会在控制台留一条红字。
+   认一认主机名，纯静态站直接用打包进来的演示户型。 */
+const STATIC_HOST = isStaticHost(location.hostname);
+
 async function fetchServerPlan() {
+  if (STATIC_HOST) return null;
   try {
     const r = await fetch('/plan.json', { cache: 'no-cache' });
     if (!r.ok) return null;

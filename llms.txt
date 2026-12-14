@@ -189,6 +189,7 @@ node tools/verify-live-sync.mjs --base http://127.0.0.1:3000   # 双页面验证
 node tools/verify-auto-sync.mjs --base http://127.0.0.1:3000   # 双页面验证：开关打开 → 改动自动推到看板
 
 git push github master:main     # 同步到 GitHub；Actions 顺手重建并发布在线演示站
+node tools/gh-login.ps1          # 第一次同步前：走一次设备码登录 GitHub（token 存本机凭据管理器）
 ```
 
 ## 在线演示站
@@ -197,8 +198,9 @@ git push github master:main     # 同步到 GitHub；Actions 顺手重建并发�
 
 - 工作流：`.github/workflows/pages.yml`（推 `main` → 跑全仓库单测 → 构建 `apps/dashboard/dist-demo` → 发 Pages）
 - 演示站的资源是相对路径（`base: './'`），放在仓库子路径下也能跑
-- 看板页面里 `fetch('/plan.json')` 这类**绝对路径**在 Pages 上会 404 —— 它有兜底：
-  读不到就退回同目录的 `plans/demo.json`，所以线上是纯演示模式（没有服务端，也就没有设备与写入）
+- 看板页面里 `fetch('/plan.json')` 这类**绝对路径**在 Pages 上会 404 ——
+  所以静态托管上**根本不去问**（`src/demo/static-host.mjs` 认主机名），
+  直接用同目录的 `plans/demo.json`，控制台不留红字
 - 设计工作台需要服务端，Pages 跑不了，只能本地 `pnpm start`
 
 ## 相关文档
