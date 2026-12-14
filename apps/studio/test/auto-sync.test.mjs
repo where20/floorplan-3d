@@ -9,7 +9,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAutoSync, readAutoSyncFlag, writeAutoSyncFlag, AUTO_SYNC_KEY } from '../src/client/auto-sync.mjs';
+import { createAutoSync, readAutoSyncFlag, readAutoSyncPreference, writeAutoSyncFlag, AUTO_SYNC_KEY } from '../src/client/auto-sync.mjs';
 
 /** 假定时器 + 假推送 */
 function harness({ live = true, enabled = false } = {}) {
@@ -145,4 +145,20 @@ test('开关记在本地，刷新还在', () => {
   assert.equal(readAutoSyncFlag(storage), true);
   writeAutoSyncFlag(false, storage);
   assert.equal(readAutoSyncFlag(storage), false);
+});
+
+test('分得清「用户拨过开关」和「用户没拨过」', () => {
+  const map = new Map();
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+  /* 没拨过时是 null —— 由「当前是不是真家」决定默认值 */
+  assert.equal(readAutoSyncPreference(storage), null);
+  writeAutoSyncFlag(true, storage);
+  assert.equal(readAutoSyncPreference(storage), true);
+  writeAutoSyncFlag(false, storage);
+  assert.equal(readAutoSyncPreference(storage), false, '用户说了关，就得记住关');
+  assert.equal(map.get(AUTO_SYNC_KEY), '0', '关也要写进本地，不能把键删掉（删了就变成「没拨过」）');
 });

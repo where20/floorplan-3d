@@ -37,25 +37,51 @@ export function livePlanId(isTaken = () => false, base = 'live-home') {
   return id;
 }
 
+/** 自动载入时真家用的固定 id。
+ *
+ * 手动导入用现算的 id（live-home / live-home-2…），因为同一个页面里可能
+ * 同时留着好几份导入记录；启动时自动载入则要一个**稳定**的 id ——
+ * 否则每刷新一次就多注册一份「真家」，户型切换器越滚越长。 */
+export const LIVE_PLAN_ID = 'live-home';
+
+/**
+ * 启动时该怎么处理真家。
+ *
+ * 'import'：现在不在真家上 → 载入真家（几何 + 布置全换成服务端那份）
+ * 'keep'  ：用户上次就是在真家上做的 → **别覆盖他的改动**，只把标识同步过来
+ *
+ * @param currentPlanId 现在打开的户型 id
+ * @param liveId        真家的 id
+ * @param knownLiveIds  还记得的真家 id（老版本导入时用的是现算的 id，
+ *                      比如 live-home-2，也要认得出那是真家）
+ */
+export function resolveStartupPlan(currentPlanId, liveId = LIVE_PLAN_ID, knownLiveIds = []) {
+  if (!currentPlanId) return 'import';
+  if (currentPlanId === liveId) return 'keep';
+  if (knownLiveIds.includes(currentPlanId)) return 'keep';
+  return 'import';
+}
+
 /**
  * 把服务端给的那份注册进编辑器并切过去。
  * @param payload  fetchLiveHome() 的返回值
- * @param hooks    { upsertPlan, switchPlan, replace, isTaken }
+ * @param hooks    { upsertPlan, switchPlan, replace, isTaken, id, keepState }
  * @returns { id, summary }
  */
 export function importLiveHome(payload, hooks = {}) {
-  const { upsertPlan, switchPlan, replace, isTaken } = hooks;
+  const { upsertPlan, switchPlan, replace, isTaken, id: fixedId, keepState = false } = hooks;
   const plan = payload?.plan;
   if (!plan?.ROOMS?.length) throw new Error('真实户型里没有房间');
   if (!upsertPlan || !switchPlan) throw new Error('缺少注册器');
 
-  const id = livePlanId(isTaken);
+  const id = fixedId || livePlanId(isTaken);
   const name = payload.summary?.name || plan.meta?.name || '真实家庭';
   upsertPlan({ ...plan, meta: { ...plan.meta, id, name } });
   switchPlan(id, { force: true });
   /* 服务端给的 state 才是这个家真正的布置（地面材料、房间名），
-     只切户型会退回默认布置，所以再整份替换一次。 */
-  if (payload.state && replace) replace(payload.state);
+     只切户型会退回默认布置，所以再整份替换一次。
+     keepState：用户自己在这个家上改过，别用服务端的覆盖他的。 */
+  if (payload.state && replace && !keepState) replace(payload.state);
   return { id, summary: payload.summary ?? null, name };
 }
 

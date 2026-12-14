@@ -25,9 +25,9 @@ import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from '@floorplan/view
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
-import { fetchLiveHome, importLiveHome, deviceLine, pushLiveHome } from './live-home.mjs';
+import { fetchLiveHome, importLiveHome, deviceLine, pushLiveHome, LIVE_PLAN_ID, resolveStartupPlan } from './live-home.mjs';
 import { initHouseLink } from './house-link.mjs';
-import { createAutoSync, readAutoSyncFlag, writeAutoSyncFlag } from './auto-sync.mjs';
+import { createAutoSync, readAutoSyncPreference, writeAutoSyncFlag } from './auto-sync.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
@@ -123,6 +123,17 @@ const autoSync = createAutoSync({
   onStatus: (s) => syncAutoSyncUI(s),
 });
 
+/* 开关的默认值：用户没拨过时，跟着「当前是不是真家」走。
+ *   真家 → 开（这才叫联动：工作台改一下，看板 0.4 秒跟上）
+ *   示例户型 → 关（推了也没意义，推了就是覆盖真家）
+ * 用户手动拨过开关就以用户为准（记在本地，刷新还在）。 */
+function applyAutoSyncPreference(){
+  const pref = readAutoSyncPreference();
+  const on = pref === null ? isLivePlan() : pref;
+  if (on) autoSync.enable(); else autoSync.disable();
+  return on;
+}
+
 function mutate(fn){ store.mutate(fn); syncState(); renderAll(); autoSync.changed(); }
 function commit(before){ store.commit(before); syncState(); autoSync.changed(); }
 function replace(next){
@@ -184,6 +195,7 @@ function switchPlan(id, { force = false } = {}){
   syncPlanPicker();
   syncLiveHomeButtons();
   autoSync.refresh();      // 换户型后自动同步的状态要说清楚（不是真家就不推）
+  applyAutoSyncPreference();   // 用户没拨过开关时，默认跟着「是不是真家」走
   return true;
 }
 
@@ -473,6 +485,25 @@ function renderAll(){
   window.dispatchEvent(new CustomEvent('floorplan:change'));
 }
 
+/* ---------- 顶栏：现在这一份是不是「看板那个家」 ----------
+ *
+ * 之前工作台默认开的是示例户型（三室两厅两卫），看板开的是真实家庭（样板家），
+ * 两边看着根本不是一套 —— 用户只会觉得「没联动」。
+ * 现在启动就载入真家，徽标再直接写明当前这一份是什么，误会就没了。 */
+function syncHouseBadge(){
+  const el = $('#houseBadge');
+  if (!el) return;
+  const live = isLivePlan();
+  el.hidden = false;
+  el.textContent = live ? tr('真实家庭', 'Real home') : tr('示例户型', 'Sample plan');
+  el.classList.toggle('on', live);
+  el.title = live
+    ? tr('这一份就是看板那个家：改动会自动同步过去（更多 ▾ → 文件 可关）',
+         'This is the dashboard home: edits sync to it (turn off under More ▾ → File)')
+    : tr('这是示例户型，不是看板那个家 —— 更多 ▾ → 导入真实家庭 可以切过去',
+         'Sample plan, not the dashboard home — switch under More ▾ → Import the real home');
+}
+
 function updateHeader(){
   const tot = ROOMS.filter(r => r.counted !== false).reduce((a,r) => a + area(r.poly), 0);
   // 原图比例来自户型 meta，新增户型不用改这里
@@ -480,6 +511,7 @@ function updateHeader(){
   $('#subtitle').textContent = tr(`套内使用面积约 ${fmt(tot)} m² · 尺寸单位 mm · 原图比例 1:${sc}`, `Net floor area ≈ ${fmt(tot)} m² · Units: mm · Original scale 1:${sc}`);
   $('#undo').disabled = !store.canUndo(); $('#redo').disabled = !store.canRedo();
   $('#undo').style.opacity = store.canUndo() ? 1 : .4; $('#redo').style.opacity = store.canRedo() ? 1 : .4;
+  syncHouseBadge();
 }
 
 
@@ -1343,6 +1375,7 @@ $('#importLiveHome').onclick = async () => {
     });
     markLivePlan(id);                 // 这一份就是「真家」：写回与自动同步都认它
     ui.sel = null; renderAll(); syncPlanPicker(); syncLiveHomeButtons(); autoSync.refresh();
+    applyAutoSyncPreference();        // 之前没拨过开关的话，这时默认就跟着真家走
     const devices = deviceLine(payload.devices);
     toast(tr(
       `已导入真实家庭「${payload.summary?.name || ''}」：${summary?.rooms ?? 0} 房 · ${summary?.furniture ?? 0} 件家具`
@@ -1356,6 +1389,48 @@ $('#importLiveHome').onclick = async () => {
     btn.disabled = false;
   }
 };
+
+/* ---------- 启动即载入真实家庭 ----------
+ *
+ * 「一个家」的最后一公里。以前工作台默认开的是示例户型（三室两厅两卫），
+ * 看板开的是真实家庭（样板家），两边看着根本不是一套 —— 用户只会觉得「没联动」。
+ * 现在启动就把真家载进来：2D 平面、3D 场景、看板默认就是同一个家。
+ *
+ * 两条讲究：
+ *   - 用户上次就是在真家上改的（本地存着），就**别覆盖他的改动**，只同步标识；
+ *   - 服务端没有真家（纯静态打开 / 老服务 / 没起服务）就安静走开，不影响编辑。 */
+async function autoLoadLiveHome(){
+  let payload = null;
+  try { payload = await fetchLiveHome(); }
+  catch { return false; }                      // 没有服务端 / 没有真家：安静走开
+  if (!payload?.plan?.ROOMS?.length) return false;
+
+  const action = resolveStartupPlan(plan.id, LIVE_PLAN_ID, livePlanIdCurrent ? [livePlanIdCurrent] : []);
+  if (action === 'keep') {
+    /* 已经在真家上了（本地恢复的设计）：保住用户的改动，只把标识同步过来 */
+    syncHouseBadge(); syncLiveHomeButtons(); autoSync.refresh();
+    return true;
+  }
+  try {
+    importLiveHome(payload, {
+      upsertPlan, switchPlan, replace,
+      isTaken: (x) => listPlans().some(p => p.id === x),
+      id: LIVE_PLAN_ID,                  // 固定 id：刷新一次就多一份「真家」可不行
+    });
+    markLivePlan(LIVE_PLAN_ID);
+    ui.sel = null; renderAll(); syncPlanPicker(); syncLiveHomeButtons(); syncHouseBadge(); autoSync.refresh();
+    const devices = deviceLine(payload.devices);
+    toast(tr(
+      `已载入真实家庭「${payload.summary?.name || ''}」：${payload.summary?.rooms ?? 0} 房 · ${payload.summary?.furniture ?? 0} 件家具`
+        + (devices ? ` · ${devices}` : ''),
+      `Loaded the real home: ${payload.summary?.rooms ?? 0} rooms, ${payload.summary?.furniture ?? 0} pieces`
+        + (devices ? ` · ${devices}` : ''),
+    ));
+  } catch (error) {
+    console.warn('[floorplan] 载入真实家庭失败：', error);
+  }
+  return true;
+}
 
 /* 写回真实家庭：把工作台里的设计变回实时家庭模型，写进那个文件。
  * 看板那边（agent-server）盯着文件，变了就重新载入并推给页面 —— 看板会立刻刷新。
@@ -1426,8 +1501,8 @@ $('#autoSyncLive').onchange = (e) => {
   }
 };
 
-/* 开关记在本地，刷新还在 */
-if (readAutoSyncFlag()) autoSync.enable(); else autoSync.disable();
+/* 开关记在本地，刷新还在。没拨过开关时，默认跟着「当前是不是真家」走。 */
+applyAutoSyncPreference();
 
 /* 户型选择器（「文件 ▾ → 切换户型」）
  * 列表来自 core/plan-registry 的 listPlans()，即内置 + 服务端 JSON + 运行时注册的全部户型。
@@ -1721,3 +1796,8 @@ loadRemotePlans().then(({ registered, skipped, failed }) => {
   toast(tr(`已加载 ${registered.length} 个自定义户型（文件 ▾ → 切换户型）`,
            `${registered.length} custom plan(s) loaded (File ▾ → Switch plan)`));
 });
+
+/* 启动即载入真实家庭：2D 平面、3D 场景、看板默认就是同一个家。
+   放在首屏渲染之后 —— 不影响首次可用性；服务端没有真家就安静走开。
+   载入完再定自动同步的默认值（真家 → 开）。 */
+autoLoadLiveHome().finally(() => applyAutoSyncPreference());

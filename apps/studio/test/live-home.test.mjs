@@ -10,7 +10,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLiveHome, writeLiveHome, liveHomePath, statePathFor, deviceSnapshot, deviceCounts } from '../src/server/live-home.mjs';
-import { fetchLiveHome, importLiveHome, livePlanId, deviceLine } from '../src/client/live-home.mjs';
+import { fetchLiveHome, importLiveHome, livePlanId, deviceLine, LIVE_PLAN_ID, resolveStartupPlan } from '../src/client/live-home.mjs';
 
 /* ---------- 夹具 ---------- */
 
@@ -163,6 +163,57 @@ test('deviceLine：一句话说出设备状态', () => {
   assert.match(line, /1\/2 盏灯亮着/);
   assert.match(line, /1\/1 台空调开着/);
   assert.match(line, /cozy/);
+});
+
+/* ---------- 启动即载入真家 ----------
+ * 以前工作台默认开的是示例户型、看板开的是真家，两边看着不是一套。
+ * 现在启动就把真家载进来，但**不能覆盖用户自己的改动**。 */
+
+test('resolveStartupPlan：不在真家上就载入，在真家上就别覆盖用户的改动', () => {
+  assert.equal(resolveStartupPlan('three-bedroom'), 'import');
+  assert.equal(resolveStartupPlan(null), 'import');
+  assert.equal(resolveStartupPlan(LIVE_PLAN_ID), 'keep');
+  assert.equal(
+    resolveStartupPlan('live-home-2', LIVE_PLAN_ID, ['live-home-2']),
+    'keep',
+    '老版本导入时现算的 id 也得认得出那是真家',
+  );
+});
+
+test('importLiveHome：可以指定固定 id（自动载入时用，刷新一次不会多攒一份真家）', () => {
+  const calls = [];
+  const payload = {
+    plan: { meta: { id: '', name: '' }, ROOMS: [{ id: 'a', poly: [] }] },
+    state: { furniture: [] },
+    summary: { name: '样板家' },
+  };
+  const out = importLiveHome(payload, {
+    upsertPlan: (p) => calls.push(['upsert', p.meta.id]),
+    switchPlan: (id) => calls.push(['switch', id]),
+    replace: () => calls.push(['replace']),
+    isTaken: () => true,          // 就算 'live-home' 被占着，指定 id 也要用它
+    id: LIVE_PLAN_ID,
+  });
+  assert.deepEqual(calls, [['upsert', LIVE_PLAN_ID], ['switch', LIVE_PLAN_ID], ['replace']]);
+  assert.equal(out.id, LIVE_PLAN_ID);
+});
+
+test('importLiveHome：keepState 时不覆盖用户自己在真家上的改动', () => {
+  const calls = [];
+  const payload = {
+    plan: { meta: {}, ROOMS: [{ id: 'a', poly: [] }] },
+    state: { furniture: [] },
+    summary: {},
+  };
+  importLiveHome(payload, {
+    upsertPlan: () => calls.push('upsert'),
+    switchPlan: () => calls.push('switch'),
+    replace: () => calls.push('replace'),
+    isTaken: () => false,
+    id: LIVE_PLAN_ID,
+    keepState: true,
+  });
+  assert.ok(!calls.includes('replace'), '用户的改动不能被服务端的覆盖掉');
 });
 
 /* ---------- 写回 ---------- */

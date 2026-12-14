@@ -16,6 +16,11 @@ header{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 1
 .brand{display:flex;flex-direction:column;margin-right:8px;line-height:1.25}
 .brand b{font-size:15px;letter-spacing:.5px}
 .brand span{color:var(--muted);font-size:12px}
+/* 当前这一份是不是「看板那个家」：真实家庭 / 示例户型。
+   以前工作台开着示例户型、看板开着真家，两边看着不是一套 —— 这个徽标就是把那件事说明白。 */
+.house-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;white-space:nowrap;
+  font-size:11.5px;font-weight:600;letter-spacing:.3px;background:#f0ebe1;color:var(--muted);border:1px solid var(--line)}
+.house-badge.on{background:#e7f0ed;color:var(--teal);border-color:#cfe0db}
 .grp{display:flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .btn{border:0;background:transparent;padding:5px 9px;border-radius:6px;cursor:pointer;white-space:nowrap}
 .btn:hover{background:#f2ece2}

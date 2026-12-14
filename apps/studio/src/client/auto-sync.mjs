@@ -8,8 +8,9 @@
  *  看板那边 0.4 秒内跟上 —— 相当于把工作台变成看板的实时编辑器。
  *
  *  两条底线：
- *    - **默认关闭**（开了记在本地，刷新还在）；
  *    - **只有当前打开的是导入的真实家庭时才推**：推别的户型等于覆盖真家。
+ *    - 默认值随「当前是不是真家」走：开着真家就默认开（那才是联动的意思），
+ *      摆示例户型就默认关。用户手动拨过开关就以用户为准（记在本地）。
  *
  *  这个控制器不碰 DOM，方便单测。
  * ============================================================ */
@@ -22,11 +23,27 @@ export function readAutoSyncFlag(storage = globalThis.localStorage) {
   try { return storage?.getItem(AUTO_SYNC_KEY) === '1'; } catch { return false; }
 }
 
-/** 存开关 */
+/**
+ * 读用户的**选择**：true=开、false=关、null=用户还没拨过（那由默认值决定）。
+ * readAutoSyncFlag() 把「没拨过」和「关了」混成一回事，这里要分清。
+ */
+export function readAutoSyncPreference(storage = globalThis.localStorage) {
+  try {
+    const v = storage?.getItem(AUTO_SYNC_KEY);
+    if (v === '1') return true;
+    if (v === '0') return false;
+    return null;
+  } catch { return null; }
+}
+
+/** 存开关。
+ *
+ *  关也要写进去（存 '0'），不能把键删掉 —— 删掉就变成「用户没拨过」，
+ *  下次打开又会按默认值自动开。用户明说了关，就得记住关。 */
 export function writeAutoSyncFlag(on, storage = globalThis.localStorage) {
   try {
     if (on) storage?.setItem(AUTO_SYNC_KEY, '1');
-    else storage?.removeItem(AUTO_SYNC_KEY);
+    else storage?.setItem(AUTO_SYNC_KEY, '0');
   } catch { /* 隐私模式：存不住就只活这一页 */ }
   return Boolean(on);
 }
