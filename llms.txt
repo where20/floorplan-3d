@@ -199,7 +199,7 @@ node tools/gh-login.ps1          # 第一次同步前：走一次设备码登录
 
 ## 在线演示站
 
-`https://where20.github.io/house-3d/` —— 看板演示站（真 3D 的家，灯 / 空调 / 场景都能点）。
+`https://where20.github.io/floorplan-3d/` —— 看板演示站（真 3D 的家，灯 / 空调 / 场景都能点）。
 
 - 工作流：`.github/workflows/pages.yml`（推 `main` → 跑全仓库单测 → 构建 `apps/dashboard/dist-demo` → 发 Pages）
 - 演示站的资源是相对路径（`base: './'`），放在仓库子路径下也能跑
