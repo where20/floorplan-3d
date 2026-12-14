@@ -315,3 +315,20 @@ test('设计工具：换风格只改颜色与地面，房间与设备不动', as
   assert.equal(after.lights.length, before.lights.length);
   assert.equal(after.furniture.length, before.furniture.length);
 });
+
+test('户型文件被外部改了 → 服务端重新载入（看板靠这个刷新）', async () => {
+  const changed = JSON.parse(readFileSync(planFile, 'utf8'));
+  changed.name = '外部改过的家';
+  changed.furniture = changed.furniture.slice(0, 3);
+  writeFileSync(planFile, `${JSON.stringify(changed, null, 2)}\n`, 'utf8');
+
+  /* 监听器有 200ms 防抖，这里轮询等它生效 */
+  let after = null;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    after = await getJson('/plan.json');
+    if (after.name === '外部改过的家') break;
+  }
+  assert.equal(after.name, '外部改过的家', '外部改了户型文件，服务端应当重新载入');
+  assert.equal(after.furniture.length, 3);
+});

@@ -7,7 +7,7 @@ import { ProjectStore } from './project-store.mjs';
 import { loadPlansFromDir, listPlans, getPlan } from './plan-store.mjs';
 import { readVisionConfig, publicVisionStatus, requestVision } from './vision.mjs';
 import { readImageConfig, publicImageStatus, requestImage } from './imagegen.mjs';
-import { readLiveHome, liveHomePath } from './live-home.mjs';
+import { readLiveHome, writeLiveHome, liveHomePath } from './live-home.mjs';
 import {
   challenges, isValidSnapshot, MATS, LIB, NOLABEL, DEFAULT_PLAN_ID,
   listStyles, getStyle, inspectPlan, applyStyle, autoLayout, fixIssues,
@@ -93,6 +93,14 @@ async function handleApi(request, response, url, store) {
   }
   if (url.pathname === '/api/live-home/path' && method === 'GET') {
     return sendJson(response, 200, { path: liveHomePath() });
+  }
+  /* ---- 写回：把工作台里的设计变回真实家庭模型，写进那个文件 ----
+   * 看板那边（agent-server）盯着这个文件，内容变了就重新载入并推给页面，
+   * 于是打开着的看板会立刻看到新家。 */
+  if (url.pathname === '/api/live-home' && method === 'POST') {
+    const body = await readJsonBody(request);
+    const result = await writeLiveHome({ plan: body?.plan, state: body?.state });
+    return sendJson(response, result.ok ? 200 : 400, result);
   }
 
   /* ---- 可选 AI 精修（默认关闭，密钥只在服务端） ------------------------

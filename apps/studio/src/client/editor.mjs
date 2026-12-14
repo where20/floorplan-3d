@@ -25,7 +25,7 @@ import { area, perim, bbox, aabb, fmt, norm, pointInPoly } from '@floorplan/view
 import { createStore } from './core/store.mjs';
 import { createView, PX_MM } from './core/view.mjs';
 import { activatePlan, MATS, LIB, typeColor, findType, furnitureMeta, noLabelTypes, listPlans, loadRemotePlans, upsertPlan } from './core/plan-registry.mjs';
-import { fetchLiveHome, importLiveHome, deviceLine } from './live-home.mjs';
+import { fetchLiveHome, importLiveHome, deviceLine, pushLiveHome } from './live-home.mjs';
 import * as core_plugin from './core/plugin.mjs';
 import { buildDefs as buildDefsPatterns, MAT_PATTERN_ID } from './render/defs.mjs';
 import { furnSVG } from './render/furniture-svg.mjs';
@@ -150,6 +150,7 @@ function switchPlan(id, { force = false } = {}){
   window.View3D?.reload?.();
   toast(tr(`已切换到「${next.meta.name}」`, `Switched to "${next.meta.name}"`));
   syncPlanPicker();
+  syncLiveHomeButtons();
   return true;
 }
 
@@ -1307,7 +1308,7 @@ $('#importLiveHome').onclick = async () => {
       replace,
       isTaken: (x) => listPlans().some(p => p.id === x),
     });
-    ui.sel = null; renderAll(); syncPlanPicker();
+    ui.sel = null; renderAll(); syncPlanPicker(); syncLiveHomeButtons();
     const devices = deviceLine(payload.devices);
     toast(tr(
       `已导入真实家庭「${payload.summary?.name || ''}」：${summary?.rooms ?? 0} 房 · ${summary?.furniture ?? 0} 件家具`
@@ -1319,6 +1320,38 @@ $('#importLiveHome').onclick = async () => {
     toast(tr(`读不到真实家庭：${error.message}`, `Cannot read the real home: ${error.message}`));
   } finally {
     btn.disabled = false;
+  }
+};
+
+/* 写回真实家庭：把工作台里的设计变回实时家庭模型，写进那个文件。
+ * 看板那边（agent-server）盯着文件，变了就重新载入并推给页面 —— 看板会立刻刷新。
+ *
+ * 只有当前打开的是导入的真实家庭时才让按：一按就把真的家覆盖成别的户型，
+ * 这种事不能靠一个「确定吗」弹窗兜底（弹窗会挂起脚本），直接把按钮置灰。 */
+function syncLiveHomeButtons() {
+  const btn = $('#pushLiveHome');
+  if (!btn) return;
+  const isLive = plan.id === 'live-home';
+  btn.disabled = !isLive;
+  btn.title = isLive
+    ? tr('把当前设计写回真实家庭，看板会立刻刷新', 'Write this design back to the real home; the dashboard refreshes')
+    : tr('先「导入真实家庭」，再在这里改', 'Import the real home first, then edit it here');
+}
+
+$('#pushLiveHome').onclick = async () => {
+  const btn = $('#pushLiveHome');
+  btn.disabled = true;
+  try {
+    const out = await pushLiveHome({ plan, state });
+    const s = out.summary ?? {};
+    toast(tr(
+      `已写回真实家庭：${s.furniture ?? 0} 件家具 · ${s.lights ?? 0} 盏灯 · ${s.acs ?? 0} 台空调原样保留`,
+      `Written back to the real home: ${s.furniture ?? 0} pieces, ${s.lights ?? 0} lights and ${s.acs ?? 0} ACs kept`,
+    ));
+  } catch (error) {
+    toast(tr(`写回失败：${error.message}`, `Write-back failed: ${error.message}`));
+  } finally {
+    syncLiveHomeButtons();
   }
 };
 
@@ -1590,6 +1623,7 @@ registerKitParts(core_plugin.registerFurnitureType);
 buildDefs(); buildLib(); renderOpenings(); renderDims();
 $('#tip').textContent = TIPS()['2d'];
 fitView(); renderAll();
+syncLiveHomeButtons();     // 「写回真实家庭」默认置灰：要先导入真实家庭
 
 /* 清空恢复兜底（两级，逻辑在 core/store.mjs）：
  *   1) sessionStorage 有清空前快照 → 询问恢复

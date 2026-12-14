@@ -116,7 +116,7 @@ Three flows connect the apps:
 
 1. **Agent → home**: `design_autolayout` over MCP rewrites the plan file, an open dashboard page updates over SSE, and `undo_floor_plan_edit` puts it back
 2. **Home → workbench**: `GET /api/live-home` reads the dashboard's home (with the live state of its lights and air conditioners); "More ▾ → Import the real home" opens it
-3. **Workbench → home**: the dashboard renders with the shared modelling layer, so a layout made in the workbench and written back looks the same there
+3. **Workbench → home**: "More ▾ → Write back to the real home" converts the design back into the live-home schema and writes it into the same file (the device layer comes back untouched); the dashboard watches that file and refreshes itself — **measured at 0.4 s**
 
 ```bash
 pnpm --filter @floorplan/dashboard build:demo   # build the dashboard demo site

@@ -19,7 +19,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { liveToDesign, bridgeSummary } from '@floorplan/plan-bridge';
+import { liveToDesign, designToLive, bridgeSummary } from '@floorplan/plan-bridge';
 
 /** 真实户型文件在哪 */
 export function liveHomePath(env = process.env) {
@@ -107,6 +107,58 @@ export async function readLiveHome({ file, env = process.env } = {}) {
       ...bridgeSummary({ plan, state: designState, warnings }),
       name: raw.name || plan.meta.name,
       ...deviceCounts(devices),
+    },
+  };
+}
+
+/* ============================================================
+ *  写回：把工作台里的设计变回真实家庭模型，写进那个文件
+ * ============================================================ */
+
+/** 原子写：先写临时文件再改名 —— 写一半掉电也不会留下半个 JSON */
+async function writeJsonAtomic(file, data) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await fs.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  await fs.rename(tmp, file);
+}
+
+/**
+ * 把设计层（毫米）写回真实家庭模型（米）。
+ *
+ * 两个约定：
+ *   - base 用**现在这个真实家庭**当底：设备层（灯 / 空调 / 场景）与实时侧独有的
+ *     字段原样带回，设计只动房间与家具；
+ *   - 房间从多边形拆回矩形（L 形房间拆成主房间 + 附属块），并集与原来一致。
+ *
+ * @param plan   设计层户型（ROOMS / WALLS / WINS / DOORS / SLIDES）
+ * @param state  设计层布置（furniture / rooms …）
+ * @returns { ok, source, plan, warnings, summary }
+ */
+export async function writeLiveHome({ plan, state, file, env = process.env } = {}) {
+  const planFile = file || liveHomePath(env);
+  if (!plan?.ROOMS?.length) return { ok: false, source: planFile, error: '没有户型可写回' };
+
+  let base = null;
+  try {
+    base = JSON.parse(await fs.readFile(planFile, 'utf8'));
+  } catch (error) {
+    return { ok: false, source: planFile, error: `读不到真实户型（${planFile}）：${error.message}` };
+  }
+
+  const { plan: livePlan, warnings } = designToLive({ plan, state }, { base });
+  await writeJsonAtomic(planFile, livePlan);
+
+  return {
+    ok: true,
+    source: planFile,
+    plan: livePlan,
+    warnings,
+    summary: {
+      ...bridgeSummary({ plan, state: state ?? { furniture: [] }, warnings }),
+      furniture: livePlan.furniture.length,
+      lights: livePlan.lights?.length ?? 0,
+      acs: livePlan.acs?.length ?? 0,
     },
   };
 }

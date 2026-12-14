@@ -71,3 +71,36 @@ export function deviceLine(devices) {
   if (scene) parts.push(`场景「${scene}」`);
   return parts.join(' · ');
 }
+
+/**
+ * 把当前设计写回真实家庭。
+ *
+ * 写回的是**设计层**（毫米），服务端用 plan-bridge 转回实时家庭模型（米），
+ * 设备层（灯 / 空调 / 场景）原样带回。看板那边盯着那个文件，会自动刷新。
+ *
+ * @param plan   当前户型（设计层几何）
+ * @param state  当前布置
+ */
+export async function pushLiveHome({ plan, state, fetchImpl = fetch, baseUrl = '' } = {}) {
+  if (!plan?.ROOMS?.length) throw new Error('当前没有可写回的户型');
+  const body = {
+    plan: {
+      meta: plan.meta ?? { id: 'live-home', name: '真实家庭' },
+      ROOMS: plan.ROOMS,
+      WALLS: plan.WALLS ?? [],
+      WINS: plan.WINS ?? [],
+      DOORS: plan.DOORS ?? [],
+      SLIDES: plan.SLIDES ?? [],
+    },
+    state: state ?? null,
+  };
+  const res = await fetchImpl(`${baseUrl}/api/live-home`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* 服务端没回 JSON */ }
+  if (!res.ok || !data?.ok) throw new Error(data?.error || `写回失败：HTTP ${res.status}`);
+  return data;
+}

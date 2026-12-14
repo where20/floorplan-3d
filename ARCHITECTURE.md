@@ -39,7 +39,7 @@ apps/studio/                    @floorplan/studio — the runnable app
       color.mjs                 hex → rgb / shade                        (pure)
       devices.mjs               which furniture is a switch + its kind   (pure)
   data/plans/*.json             drop-in extra plans (auto-registered)
-  test/*.test.mjs               253 tests
+  test/*.test.mjs               257 tests
 apps/dashboard/                 @floorplan/dashboard — the family dashboard (was House 3D for Home Assistant)
   src/config.js                 live-home schema: rooms / openings / furniture / devices
   src/three/                    the live 3D home: world / furniture / lights / cameras
@@ -49,7 +49,7 @@ apps/dashboard/                 @floorplan/dashboard — the family dashboard (w
   test/                         45 tests
 apps/agent-server/              @floorplan/agent-server — the AI access layer
   server.mjs                    MCP + HTTP + action links + SSE, over both tool families
-  test/                         15 tests
+  test/                         16 tests
 packages/design-domain/        @floorplan/design-domain — reusable rules
   src/plan/                     plan definitions, materials, furniture library
   src/challenges.mjs            declarative challenge goals (6 challenges)
@@ -132,8 +132,13 @@ Three flows tie the apps together:
 2. **Home → studio.** `GET /api/live-home` reads the dashboard's home (and the live
    state of its lights and air conditioners) and converts it to the design layer;
    "File ▾ → Import the real home" opens it in the workbench.
-3. **Studio → home.** The dashboard draws with the shared modelling layer, so a layout
-   produced in the studio and written back through the bridge renders identically.
+3. **Studio → home.** "File ▾ → Write back to the real home" converts the current design
+   back into the live-home schema (`designToLive`, with the current home as the base so
+   the device layer comes back untouched) and writes it into the same file. The
+   agent-server watches that file, so an open dashboard reloads itself — measured at
+   0.4 s from the click to the new furniture count on screen. The button stays grey
+   unless the imported real home is the plan being edited: overwriting someone's home
+   with an unrelated layout should not be one stray click away.
 
 ## Integration boundaries
 

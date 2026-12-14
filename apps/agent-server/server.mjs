@@ -140,6 +140,9 @@ const STATE_KEY = 'house-control:state:v1';   // store.js 用的 localStorage �
 
 /* ---------- 户型文件 ---------- */
 
+/** 自己写了几次：监听器看到这些改动就不用再广播了（下面已经广播过） */
+let selfWrites = 0;
+
 async function readPlanFile(file) {
   const text = await fsp.readFile(file, 'utf8');
   try {
@@ -155,6 +158,8 @@ async function writePlanFile(file, plan) {
   const tmp = `${file}.tmp`;
   await fsp.writeFile(tmp, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
   await fsp.rename(tmp, file);
+  /* 自己写的这一次不用再走监听器：写完下面已经广播过了 */
+  selfWrites++;
 }
 
 async function seedPlan() {
@@ -228,6 +233,50 @@ try {
   console.error(`\n  起不来：${e.message}\n`);
   process.exit(2);
 }
+
+/* ---------- 户型文件被外部改了 → 重新载入并广播 ----------
+ *
+ * 谁会从外面改这个文件？设计工作台的「写回真实家庭」—— 人在工作台里改完方案，
+ * 一键写回这个 JSON。这里盯着文件，内容真的变了就重新载入并广播，
+ * 打开着的看板页面（demo 页收到 plan 事件会 reload）于是立刻看到新家。
+ *
+ * 两个坑：
+ *   - 监听**目录**而不是文件：写文件是「临时文件 + rename」，文件被替换后
+ *     盯着文件本身的监听器就失效了。
+ *   - 自己写的算一次（selfWrites）：AI 自己改户型时已经广播过一次，
+ *     不跳过就会让页面收到两遍同样的户型。
+ */
+let reloadTimer = null;
+
+async function reloadFromDisk() {
+  try {
+    const raw = await readPlanFile(args.plan);
+    if (JSON.stringify(raw) === JSON.stringify(home.raw)) return;   // 没实质变化，不折腾页面
+    home = buildHome(raw);
+    broadcast({ type: 'plan', plan: raw });
+    console.log('  · 户型文件被外部修改，已重新载入并推给页面');
+  } catch (e) {
+    console.error('  · 重新载入户型失败：', e.message);
+  }
+}
+
+function watchPlanFile() {
+  const dir = path.dirname(args.plan);
+  const name = path.basename(args.plan);
+  try {
+    const watcher = fs.watch(dir, (event, filename) => {
+      if (filename && filename !== name) return;          // 临时文件、别的文件：不管
+      if (selfWrites > 0) { selfWrites--; return; }      // 自己写的，已经广播过了
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => { reloadTimer = null; reloadFromDisk(); }, 200);
+    });
+    watcher.unref?.();
+    watcher.on('error', () => { /* 目录没了就算了，服务本身还能用 */ });
+  } catch (e) {
+    console.log('  · 监听户型文件失败（外部改动不会自动同步）：', e.message);
+  }
+}
+watchPlanFile();
 
 function deviceState() {
   const s = home.store.state;

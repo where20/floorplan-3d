@@ -6,10 +6,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readLiveHome, liveHomePath, statePathFor, deviceSnapshot, deviceCounts } from '../src/server/live-home.mjs';
+import { readLiveHome, writeLiveHome, liveHomePath, statePathFor, deviceSnapshot, deviceCounts } from '../src/server/live-home.mjs';
 import { fetchLiveHome, importLiveHome, livePlanId, deviceLine } from '../src/client/live-home.mjs';
 
 /* ---------- 夹具 ---------- */
@@ -163,4 +163,65 @@ test('deviceLine：一句话说出设备状态', () => {
   assert.match(line, /1\/2 盏灯亮着/);
   assert.match(line, /1\/1 台空调开着/);
   assert.match(line, /cozy/);
+});
+
+/* ---------- 写回 ---------- */
+
+test('writeLiveHome：设计层写回真实家庭，设备层原样保留', async () => {
+  const { dir, file } = fixture();
+  try {
+    /* 先读出设计层（等价于工作台里的当前户型与布置） */
+    const read = await readLiveHome({ file });
+    assert.equal(read.ok, true);
+
+    const out = await writeLiveHome({ plan: read.plan, state: read.state, file });
+    assert.equal(out.ok, true);
+    assert.equal(out.plan.rooms.length, 2);
+    assert.equal(out.plan.furniture.length, 2);
+    assert.equal(out.plan.lights.length, 1, '灯必须原样保留');
+    assert.equal(out.plan.acs.length, 1, '空调必须原样保留');
+    assert.deepEqual(out.plan.scenes, HOME.scenes);
+    assert.equal(out.summary.lights, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writeLiveHome：文件真的变了，而且还能再读回来', async () => {
+  const { dir, file } = fixture();
+  try {
+    const read = await readLiveHome({ file });
+    /* 删掉一件家具再写回 */
+    const state = { ...read.state, furniture: read.state.furniture.slice(0, 1) };
+    await writeLiveHome({ plan: read.plan, state, file });
+
+    const onDisk = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(onDisk.furniture.length, 1, '写回的文件应当只剩一件家具');
+    assert.equal(onDisk.lights.length, 1);
+
+    const again = await readLiveHome({ file });
+    assert.equal(again.state.furniture.length, 1, '写回后应当能再读成设计层');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writeLiveHome：户型与房间还认得出来（房间还是原来的形状）', async () => {
+  const { dir, file } = fixture();
+  try {
+    const read = await readLiveHome({ file });
+    await writeLiveHome({ plan: read.plan, state: read.state, file });
+    const onDisk = JSON.parse(readFileSync(file, 'utf8'));
+    const living = onDisk.rooms.find(r => r.id === 'living');
+    assert.deepEqual(living.rect.map(v => Math.round(v * 1000)), [0, 0, 6000, 4000]);
+    const bed = onDisk.rooms.find(r => r.id === 'bed');
+    assert.deepEqual(bed.rect.map(v => Math.round(v * 1000)), [0, 4000, 3000, 3000]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('writeLiveHome：没有户型就说清楚，不写坏文件', async () => {
+  const { dir, file } = fixture();
+  try {
+    const before = readFileSync(file, 'utf8');
+    const out = await writeLiveHome({ plan: { ROOMS: [] }, state: {}, file });
+    assert.equal(out.ok, false);
+    assert.match(out.error, /没有户型/);
+    assert.equal(readFileSync(file, 'utf8'), before, '文件不该被改坏');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

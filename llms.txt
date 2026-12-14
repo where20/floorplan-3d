@@ -46,6 +46,7 @@ packages/agent-core      设计规则工具层（把规则包成 AI 能调用的
 | 改 AI 能调的设计工具 | `packages/agent-core/src/tools.mjs`（规则本身仍在 design-domain） |
 | 改 AI 接入层（MCP / HTTP） | `apps/agent-server/server.mjs`（设备工具归看板，设计工具归 agent-core） |
 | 工作台读真实家庭 | `apps/studio/src/server/live-home.mjs`（服务端换算）+ `src/client/live-home.mjs`（浏览器侧导入） |
+| 工作台写回真实家庭 | `apps/studio/src/server/live-home.mjs` 的 `writeLiveHome()`（designToLive + 原子写）+ `src/client/live-home.mjs` 的 `pushLiveHome()` |
 
 ## 稳定边界（不要打破）
 
@@ -141,17 +142,26 @@ window.AICompare = { open, close, selectShot, compose, split, shotId }   // 打�
     两边各写一份的结果是「同一个家长得不一样」。
 33. 看板上「跳过没认识的家具类型」是 `console.warn` 不是 error —— 浏览器验收要看警告：
     `tools/page_check.mjs` 现在会一并打印警告（`--strict` 可让它也算失败）。
+34. **写文件用「临时文件 + rename」**（`writePlanFile` / `writeJsonAtomic`）：
+    直接覆盖写到一半掉电会留下半个 JSON，服务端下次启动就起不来。
+35. **监听户型文件要监听目录**，不是监听文件本身：写文件是 rename 替换，
+    盯着旧文件的监听器当场失效，外部改动就再也同步不上了。
+    还要给自己写的次数记个账（`selfWrites`），否则页面会收到两遍同样的户型。
+36. 写回真实家庭前必须确认当前打开的是导入的那套（按钮置灰，别用弹窗兜底）：
+    `confirm()` 会挂起 `Runtime.evaluate`，浏览器验收脚本会整个卡死。
 
 ## 命令
 
 ```bash
 pnpm install
 pnpm start          # http://127.0.0.1:3000
-pnpm test           # 458 条，纯函数为主，Node 直跑
+pnpm test           # 463 条，纯函数为主，Node 直跑
 pnpm run check      # 全量 node --check
 
 pnpm --filter @floorplan/dashboard build:demo   # 构建看板演示站
 pnpm start:agent                               # AI 接入层 http://127.0.0.1:7419
+
+node tools/verify-live-sync.mjs                # 双页面验证：工作台写回 → 看板刷新
 ```
 
 ## 相关文档
